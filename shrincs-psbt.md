@@ -22,7 +22,7 @@ This document makes the following assumptions.
 
 | Name | `<keytype>` | `<keydata>` | `<valuedata>` | Description | Versions Requiring Inclusion | Versions Requiring Exclusion | Versions Allowing Inclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `PSBT_IN_SHRINCS_KEY_ORIGIN` | TBD | `<48-byte pubkey>` [^key-data] | TBD | Some kind of key derivation information. TBD | | | 0, 2 |
+| `PSBT_IN_SHRINCS_KEY_ORIGIN` | TBD | `<48-byte pubkey> <32-byte leaf_hash>` [^key-data] | <4 byte fingerprint> <32-bit little endian uint path element>* | The 4 byte master key fingerprint concatenated with the derivation path. The derivation path is represented as 32-bit little endian unsigned integer indexes concatenated with each other. | | | 0, 2 |
 | `PSBT_IN_SHRINCS_SF_STRUCTURE` | TBD | `<48-byte pubkey>` | `<1-byte shape> <1-byte depth>` | The FXMSS tree structure the key was generated with. | | | 0, 2 |
 | `PSBT_IN_SHRINCS_SF_SIG` | TBD | `<48-byte pubkey> <32-byte leaf_hash>` | `<signature>` | Stateful signature. Between 548-4619 bytes. Finalizers should remove this field after constructing `PSBT_IN_FINAL_SCRIPTWITNESS`. | | | 0, 2 |
 | `PSBT_IN_SHRINCS_SL_SIG` | TBD | `<48-byte pubkey> <32-byte leaf_hash>` | `<signature>` | Stateless signature, exactly 5777 bytes. Finalizers should remove this field after constructing `PSBT_IN_FINAL_SCRIPTWITNESS`. | | | 0, 2 |
@@ -31,7 +31,7 @@ This document makes the following assumptions.
 
 | Name | `<keytype>` | `<keydata>` | `<valuedata>` | Description | Versions Requiring Inclusion | Versions Requiring Exclusion | Versions Allowing Inclusion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `PSBT_OUT_SHRINCS_KEY_ORIGIN` | TBD | `<48-byte pubkey>` | TBD | Some kind of key derivation information. | | | 0, 2 |
+| `PSBT_OUT_SHRINCS_KEY_ORIGIN` | TBD | `<48-byte pubkey> <32-byte leaf_hash>` | <4 byte fingerprint> <32-bit little endian uint path element>* | The 4 byte master key fingerprint concatenated with the derivation path. The derivation path is represented as 32-bit little endian unsigned integer indexes concatenated with each other. | | | 0, 2 |
 | `PSBT_OUT_SHRINCS_SF_STRUCTURE` | TBD | `<48-byte pubkey>` | `<1-byte shape> <1-byte depth>` | Required to rebuild `sf_root` when verifying self-spend outputs. | | | 0, 2 |
 
 ### Roles
