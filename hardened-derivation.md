@@ -2,7 +2,7 @@
 
 ## Abstract
 
-This document defines a minimal way to derive keys for multiple signature algorithms from a single seed. It restricts BIP32 to hardened derivation, selects the signature algorithm by a new  hardened path index. At the last BIP32 key converted into 64 bytes of psuedo random bytes with an HMAC construction modeled after [BIP85](https://github.com/bitcoin/bips/blob/master/bip-0085.mediawiki) that can be used to instantiate any signature algorithm.
+This document defines a minimal way to derive keys for multiple signature algorithms from a single seed. It restricts BIP32 to hardened derivation without the modular reduction step. The last BIP32 key is converted into 64 pseudo-random bytes with an HMAC construction modeled after [BIP85](https://github.com/bitcoin/bips/blob/master/bip-0085.mediawiki), keyed by a per-algorithm tag.
 
 ## Background
 
@@ -10,7 +10,7 @@ This document defines a minimal way to derive keys for multiple signature algori
 
 Path standards built on BIP32 fix the tree layout for each output type and/or application specific use case. [BIP44](https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki) defines the purpose, coin type, account, change and index levels. [BIP49](https://github.com/bitcoin/bips/blob/master/bip-0049.mediawiki), [BIP84](https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki) and [BIP86](https://github.com/bitcoin/bips/blob/master/bip-0086.mediawiki) reuse that layout for nested SegWit, native SegWit and Taproot outputs.
 
-Other standards extend derivation on other elliptical curves and cryptographic constructions. [SLIP-10](https://github.com/satoshilabs/slips/blob/master/slip-0010.md) applies BIP32 to other elliptic curves and restricts ed25519 to hardened derivation. [EIP-2333](https://eips.ethereum.org/EIPS/eip-2333) derives BLS12-381 keys with hardened derivation only. [SLIP-21](https://github.com/satoshilabs/slips/blob/master/slip-0021.md) derives uniform symmetric keys by label rather than by index. No existing standard however, defines a hardened-only derivation for multiple signature algorithms.
+Other standards extend derivation on other elliptic curves and cryptographic constructions. [SLIP-10](https://github.com/satoshilabs/slips/blob/master/slip-0010.md) applies BIP32 to other elliptic curves and restricts ed25519 to hardened derivation. [EIP-2333](https://eips.ethereum.org/EIPS/eip-2333) derives BLS12-381 keys with hardened derivation only. [SLIP-21](https://github.com/satoshilabs/slips/blob/master/slip-0021.md) derives uniform symmetric keys by label rather than by index. No existing standard, however, defines a hardened-only derivation for multiple signature algorithms.
 
 [BIP85](https://github.com/bitcoin/bips/blob/master/bip-0085.mediawiki) derives other secrets, such as child mnemonics and raw keys, from a single seed. It derives a hardened BIP32 node at an application specific path and computes HMAC-SHA512 over that node's private key with the fixed tag.
 
@@ -18,9 +18,8 @@ New derivation constructions for post-quantum cryptographic schemes, such as [Pr
 
 ## Design Rationale
 
-- Wallets derive keys for new algorithms from their existing seed and existing BIP32 master key.
-- Mostly compatible with existing BIP32 implementations. Every step is a unmodified hardened BIP32 step.
-- Avoid defining specific derivation paths past what each algorithm.
+- Wallets derive keys for new algorithms from their existing seed.
+- Designed to be compatible with BIP32 capable wallets
 - Keys derived for distinct cryptographic schemes have domain separation such that a leaked key for one scheme does not reveal the key for another scheme.
 - The document is agnostic to the signature algorithms. It does not define how any algorithm turns key material into a key.
 
@@ -30,35 +29,46 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this docu
 
 This document uses language and conventions borrowed from BIP32 and BIP85.
 
+### Master Key Generation
+
+Every algorithm derives its own master node from the seed `S`, with a distinct HMAC key. Tagged by the algorithm id.
+
+```
+key_m      = "MSKD seed" || ser32(alg_id)
+(I_L, I_R) = HMAC-SHA512(key = key_m, data = S)
+k_m        = I_L
+c_m        = I_R
+```
+
+The BIP32 secp256k1 tree is untouched and no algorithm tree derives from it.
+
 ### Derivation Path
 
+// TODO: define new purpose path?
+
+Wallets MUST only use hardened paths.
+Wallet descriptors or [policies](https://github.com/bitcoin/bips/blob/master/bip-0388.mediawiki) MAY define which algorithms are used at the master level.
+
+Every step is BIP32 hardened `CKDpriv` but crutially with the addition and modular reduction step removed.
+
 ```
-m / X' / coin' / account' / alg' / ...
+I   = HMAC-SHA512(key = c_par, data = 0x00 || k_par || ser32(i))
+k_i = I_L
+c_i = I_R
 ```
 
-| Level | Meaning |
-| --- | --- |
-| `X'` | purpose // TODO |
-| `coin'` | coin type, as in SLIP-44 |
-| `account'` | account, as in BIP44 |
-| `alg'` | the signing algorithm identifier |
+`k_par` and `k_i` are 32 byte strings, not secp256k1 scalars. The BIP32 validity check on `I_L` does not apply.
 
-This document defines the path up to and including `alg'`.
-Wallets MAY derive further levels past `alg'`.  Wallet descriptors or [policies](https://github.com/bitcoin/bips/blob/master/bip-0388.mediawiki) MAY define them.
-A wallet MAY use the `alg'` node itself as a static key, or derive more keys past it.
-
-Every level, including every level past `alg'`, MUST be hardened.
-Each step is BIP32 `CKDpriv` with no changes.
 // TODO; what about the leaf step?
 
 ### Key Material
 
-A leaf is any node at or after `alg'` is not used to derive any other child keys. It may be used as a key material for a specific signing algorithm. E.g 48 Bytes of HMAC-SHA512 output used to instantiate SLH-DSA / SHRINCS.
+A leaf is any node at or after `account'` that is not used to derive any other child keys. It may be used as key material for a specific signing algorithm. E.g. 48 bytes of HMAC-SHA512 output used to instantiate SLH-DSA / SHRINCS.
 
-Let `k` be the secp256k1 private key of the leaf node.
+Let `k` be the 32 byte key of the leaf node.
 
 ```
-key_material = HMAC-SHA512(key = tag, data = ser256(k))
+key_material = HMAC-SHA512(key = tag, data = k)
 ```
 
 `tag` is `"BIP???/" || alg_id`
@@ -74,76 +84,73 @@ Each signature algorithm that uses this document MUST define the following:
 
 Signing algorithms MAY define key expansion function if they need more than 64 bytes. The specifics of how to expand the key material is outside the scope of this document.
 
+// TODO: do we want to specify hkdf expand here?
+
 ### Extended Keys
 
-This document defines no new extended key format. Every node is a standard BIP32 xprv.
+This document does not define a new extended key format. Every node is serialized in the BIP32 xprv format. The key field holds 32 pseudo-random bytes that are not necessarily a valid secp256k1 private key, so a BIP32 parser that checks the key range MAY reject it.
 
-Public derivation is not supported. Wallets MUST NOT export extended public keys or public keys for any node under `m / X'`. See [Security Considerations](#security-considerations).
+// TODO: reuse the xprv version bytes or define new ones?
+
+Public derivation is not supported. Wallets MUST NOT export extended public keys or public keys for any node in an algorithm tree. See [Security Considerations](#security-considerations).
 
 ### Output Descriptors  - notes to be removed or spun off into a separate document
 
-This section sketches how a descriptor could express these keys. `mr()` stands for a hypothetical P2MR descriptor(that does not exist yet), `pk()` for whatever the descriptor specification emits for a typed key, and `SHRINCS()` and `p521()` for two algorithm wrappers whose profiles use `alg_id` values `A` and `B`.
+This section sketches how a descriptor could express these keys. `mr()` stands for a hypothetical P2MR descriptor (that does not exist yet), `pk()` for whatever the descriptor specification emits for a typed key, and `SHRINCS()` and `p521()` for two algorithm wrappers whose profiles use `alg_id` values `A` and `B`.
 
 ```
 mr({
-  pk(SHRINCS([beefcafe/X'/0'/0']xprv.../A'/*')),
-  pk(p521([beefcafe/X'/0'/0']xprv.../B'/*'))
+  pk(SHRINCS([beefcafe/X'/0'/0']xprv.../*')),
+  pk(p521([beefcafe/X'/0'/0']xprv.../*'))
 })
 ```
 
-This example derives one level past `alg'`. Both leaves derive from one account xprv and share the index, so each address gets one fresh key per algorithm. A wallet MUST reject a descriptor whose wrapper does not match the `alg'` step that follows the account key.
+This example derives one level past `account'`. Each key derives from its own algorithm's master, and the wrapper selects which. Each address gets one fresh key per algorithm.
 
 There is no extended public key, so a watch-only wallet cannot expand this descriptor. It needs the leaf public keys for each address, exported by the signer.
 
 #### Several keys of the same algorithm
 
-An output can hold more than one key of the same algorithm. Both keys share the path up to `alg'` and then branch at a hardened key index before the address index.
+An output can hold more than one key of the same algorithm. Both keys share the path up to `account'` and then branch at a hardened key index before the address index.
 
 ```
 mr({
-  pk(SHRINCS([beefcafe/X'/0'/0']xprv.../A'/0'/*')),
-  pk(SHRINCS([beefcafe/X'/0'/0']xprv.../A'/1'/*'))
+  pk(SHRINCS([beefcafe/X'/0'/0']xprv.../0'/*')),
+  pk(SHRINCS([beefcafe/X'/0'/0']xprv.../1'/*'))
 })
 ```
 
-The first key derives from `A'/0'` and the second from `A'/1'`.
+The first key derives from `0'` and the second from `1'`.
 
 ## Rationale
 
 ### Why hardened only
 
-Hardened derivation is the one mode every signing algorithm MUST supports, and BIP32 hardened derivation needs no homomorphic structure past the parent's private key. Restricting to it removes the need for any new derivation function.
-
-### Why HMAC over the leaf key
-
-a non-secp256k1 algorithm never receives the same key material that may also serve as a secp256k1 key. The HMAC separates the two domains, gives the algorithm 64 uniform bytes. Similar to BIP85, the leaf private key `k` is reduced mod the secp256k1 group order n. Since n is within `2^128` of `2^256`, the bias is about `2^-128` and the HMAC output does not inherit it in any useful way.
-
-### Why an algorithm specific tag
-
-The `alg'` index already separates algorithms by path. A tag per algorithm adds a second, independent layer of separation, so the same leaf never yields the same key material for two algorithms, even if a wallet pairs a path with the wrong algorithm.
-
-It also binds the key material to this document, so it cannot double as a BIP85 output.
+Hardened derivation is the one mode every signing algorithm MUST support, and BIP32 hardened derivation needs no homomorphic structure past the parent's private key. Restricting to it removes the need for a derivation function per algorithm.
 
 ## Security Considerations
 
-### Public keys under m / X'
+### Public keys in an algorithm tree
 
 Hardened derivation relies on HMAC-SHA512, not on the hardness of secp256k1 or DLP.
 
-Weaknesses in ECC only matter if a public key under `m / X'` leaves the signer. An attacker who breaks secp256k1 and holds such a public key recovers its private key, then computes `key_material` for every leaf in the algorithm's path.
+Weaknesses in ECC only matter if a secp256k1 public key computed from a node in an algorithm tree leaves the signer. An attacker who breaks secp256k1 and holds such a public key recovers the node's key, then computes `key_material` for every leaf under it.
 
-Its recommended that wallet software SHOULD NOT reveal public key material under `m / X'`.
+Wallet software SHOULD NOT reveal public key material for any node in an algorithm tree.
 And all public key material should be treated as sensitive or private key material.
 
 ### Misuse by secp256k1 wallets
 
-An account xprv from this document is an ordinary xprv. A wallet unaware of this document could derive secp256k1 addresses from it. Those funds stay spendable, but they are not protected by the intended cryptograhpic algorithm.
-Existing signers SHOULD explicitly reject requests from the path defined in this document.
+An account xprv from this document is an ordinary xprv. A wallet unaware of this document could derive secp256k1 addresses from it. It would derive children with the BIP32 addition and reduction, so its keys differ from the keys this document derives. Those funds stay spendable, but they are not protected by the intended cryptographic algorithm.
+Existing signers SHOULD explicitly reject requests from the path defined in this document -- using the purpose defined above.
 
 ## Backwards Compatibility
 
-Seeds, BIP39 mnemonics, master keys, master fingerprints and the BIP32 extended key format are unchanged.
-Only the key material step and the algorithm profiles are non-backwards compatible.
+Seeds, BIP39 mnemonics, the BIP32 master key, the BIP32 master fingerprint and the BIP32 extended key format are unchanged.
+Existing purposes and paths are unaffected, because no algorithm tree derives from the BIP32 master.
+
+The algorithm master keys, the derivation steps, the key material step and the algorithm profiles are not backwards compatible.
+Wallets must be careful not to treat keys derived using this document as secp256k1 keys.
 
 While this document is modeled after BIP85, it is not backwards compatible with it as it uses a different tag prefix, and different purpose path.
 
@@ -152,6 +159,3 @@ While this document is modeled after BIP85, it is not backwards compatible with 
 TODO
 
 ## Open Questions
-
-- Should alg_id path be at the root most level? What are the tradeoffs?
-- Whether the secp256k1 reduction mod `n` at every BIP32 step needs further analysis?
