@@ -1,0 +1,3 @@
+[default.extend-words]
+# BIP32 serialization functions, ser32 and ser256.
+ser = "ser"
