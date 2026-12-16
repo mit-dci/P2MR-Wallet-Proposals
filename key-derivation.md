@@ -2,7 +2,7 @@
 
 ## Abstract
 
-This document standardizes key derivation for multiple signature algorithms from a single seed. It defines a new extended key version whose semantics specify how to expand key material for a given signature algorithm, including algorithms that do not use elliptic curve cryptography.
+This document standardizes key derivation for multiple signature algorithms from a single seed. Each signature algorithm gets its own key tree, forked from the seed with a domain separated tag. Derivation is HKDF over bytes, and every operation in a signature algorithm's group lives in that algorithm's profile, including algorithms that do not use elliptic curve cryptography.
 
 ## Background
 
@@ -11,24 +11,24 @@ This document standardizes key derivation for multiple signature algorithms from
 Path standards built on BIP32 recommend tree layouts for each output type and/or application specific use case. [BIP44](https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki) defines the purpose, coin type, account, change and index levels.
 [BIP49](https://github.com/bitcoin/bips/blob/master/bip-0049.mediawiki), [BIP84](https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki) and [BIP86](https://github.com/bitcoin/bips/blob/master/bip-0086.mediawiki) use that layout for nested SegWit, native SegWit and Taproot outputs.
 
-Other standards use BIP32 style derivation on other signing algorithms and cryptographic constructions. [SLIP-10](https://github.com/satoshilabs/slips/blob/master/slip-0010.md) applies BIP32 to other elliptic curves (e.g. ed25519). [EIP-2333](https://eips.ethereum.org/EIPS/eip-2333) derives BLS12-381 keys. [SLIP-21](https://github.com/satoshilabs/slips/blob/master/slip-0021.md) derives uniform symmetric keys by label rather than by child key index.
+Other standards use BIP32 style derivation on other signing algorithms and cryptographic constructions. [SLIP-10](https://github.com/satoshilabs/slips/blob/master/slip-0010.md) applies BIP32 to other elliptic curves (e.g. ed25519) and gives each curve its own master key by keying the master HMAC with a per-curve string. [EIP-2333](https://eips.ethereum.org/EIPS/eip-2333) derives BLS12-381 keys with HKDF. [SLIP-21](https://github.com/satoshilabs/slips/blob/master/slip-0021.md) derives uniform symmetric keys by label rather than by child key index. [BIP85](https://github.com/bitcoin/bips/blob/master/bip-0085.mediawiki) derives other secrets from a BIP32 node with a tagged HMAC-SHA512.
 
 New derivation constructions for post-quantum cryptographic schemes, such as [Project Eleven's construction](https://www.projecteleven.com/blog/generating-post-quantum-keypairs-from-a-single-24word-seed-phrase), only derive keys for post-quantum cryptographic schemes that do not have keys that exceed 64 bytes (i.e. the output of HMAC-SHA512).
 
-[BIP360](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki) defines P2MR, an output that commits to a Merkle tree of script leaves. Each leaf sets its own spending condition, and different leaves MAY use different signature algorithms. These algorithms MAY break two assumptions BIP32 makes.
+[BIP360](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki) defines P2MR, an output that commits to a Merkle tree of script leaves. Each leaf sets its own spending condition, and different leaves MAY use different signature algorithms.
 
-- Lack of key re-randomization. Hash-based schemes such as SLH-DSA and SHRINCS have none, so they support only hardened derivation.
-- More than 64 bytes. Some algorithms need more key material than one HMAC-SHA512 output. P-521, for example, needs 74 bytes to generate a FIPS 186-5 compliant scalar.
+Newer signing algorithms may not be compatible with BIP32 out the gate. Some algorithms, may require additional key material than what HMAC-SHA512 can produce. Others may not support publick key derivation. And lastly, group operations specific to secp256k1 may impose security concerns if used in combinations with other algorithms. Users may need to support create multiple disjoin spending paths that use different signing algorithms or hybrid spending paths using different signing algorithms.
 
-This document addresses both without requiring wallets to replace their seed or their backups.
+This document addresses generalizes BIP32 to support multiple signing algorithms.
 
 ## Design Rationale
 
 - Wallets derive keys for new algorithms from their existing seed.
+- The core derivation is hasbed based key derivation using HKDF. It performs no modular reduction and no group arithmetic.
 - Key material can exceed one HMAC-SHA512 output.
 - Some signing algorithms MAY support unhardened derivation, while others do not under the same wallet setup.
 - One output can combine a static key, reused across addresses, with keys derived fresh per address. Nothing in this document precludes either.
-- Keys derived for distinct cryptographic schemes should have domain separation such that a leaked key for one scheme does not reveal the key for another scheme. P2MR design is built for redundancy and resilience against weak cryptographic constructions. I.e. if one cryptographic scheme is weakened the user can still sign with others. Under the same logic, if one extended key is leaked and the underlying cryptographic scheme is weakened, an adversary should not be able to derive keys for the other cryptographic schemes.
+- Keys derived for distinct cryptographic schemes MUST be domain separated such that a leaked key for one scheme does not reveal the key for another scheme.
 
 ## Specification
 
@@ -37,131 +37,114 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" are to be in
 This document does not assume specific cryptographic schemes. It is designed to be agnostic to the underlying cryptographic schemes. Each scheme plugs in through a profile that covers key derivation only.
 
 This document uses language and conventions borrowed from BIP32.
-Variables postfixed wiht `_par` are parent related key material.
+Variables postfixed with `_par` are parent related key material.
 
 ### Overview
 
 ```mermaid
 flowchart TB
-  M["Master (secp256k1)<br/>BIP32 from BIP39 seed"]
-  A["m / X' / coin' / account'<br/>BIP32 hardened, secp256k1"]
-  S["alg' = SHRINCS<br/>Convert"]
-  P["alg' = P-521<br/>Convert"]
-  S1["Static key<br/>(no children)"]
-  S2["change' / index'<br/>hardened only"]
-  P1["change / index<br/>unhardened or hardened"]
-  M --> A
-  A --> S
-  A --> P
-  S --> S1
-  S --> S2
-  P --> P1
+  S["BIP39 seed"]
+  B["BIP32 master (secp256k1)<br/>unchanged"]
+  MS["SHRINCS master<br/>HMAC key = MSKD seed || alg_id"]
+  MP["P-521 master<br/>HMAC key = MSKD seed || alg_id"]
+  S1["X' / coin' / account'<br/>static key"]
+  S2["X' / coin' / account' / change' / index'<br/>hardened"]
+  P1["X' / coin' / account' / change / index<br/>unhardened"]
+  S --> B
+  S --> MS
+  S --> MP
+  MS --> S1
+  MS --> S2
+  MP --> P1
 ```
 
-Before `alg'` every node is an ordinary BIP32 node. The `alg'` step is the only place this document changes derivation.
-Past `alg'` every node belongs to exactly one specific signing algorithm defined by its [profile](#algorithm-profiles).
+Every signing algorithm derives its own master key from the seed. Each master node is domain seperated using a distinct tag.
+This document generalizes parts of BIP32 that are specific to secp256k1. Specifically, we remove the modular reduction step and any group arithmetic (functions CKDpriv and CKDpub in BIP32) and replace that with a generic combine step. Lastly, for algorithms that require more than 64 psuedo random bytes we use HKDF-Expand to stretch the output to the required length.
 
-### Derivation Path
+This docuemnt also specifies a new purpose level to seperate future use cases.
 
-```
-m / X' / coin' / account' / alg' / ...
-```
-
-- `X'` is the purpose. // TODO assign a value. 360'?
-- `coin'` follows SLIP-44.
-- `account'` follows BIP44.
-- `alg'` is the hardened index `2^31 + alg_id`, where `alg_id` comes from the algorithm's profile.
-- The levels past `alg'` depend on the profile and on the wallet's use case. See [Recommended Layouts](#recommended-layouts).
-
-Note every level before and including `alg'` MUST be hardened, even if the signing algorithm supports unhardened derivation. Keys derived past `alg'` MAY be unhardened if the profile support s it.
+The BIP32 secp256k1 tree is untouched and no algorithm tree derives from it.
 
 ### The Expansion Function (E)
 
-New signing algorithms may need key material larger than what is provided by BIP32.
-We define a new expansion function E, that takes a parent chain code, an algorithm id, a role, and a data payload, and produces a key of variable length and a 32 byte chain code.
-
-`c` is the parent chain code.
-`data` is the parent key and the child index, encoded as the `role` table below specifies.
-`n` is length of the key in bytes.
-
-HKDF-Expand is defined in [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869).
-
-The info domain seperator string is a concatenation of the string "MSKD", the algorithm id, the role, and the data, so no output of one derivation step can be used as the output of another.
+E is the HMAC-SHA512 step from BIP32 followed by HKDF-Expand ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)).
 
 ```
-E(c, alg_id, role, data, n) = HKDF-Expand-SHA512(PRK = c, info = "MSKD" || ser32(alg_id) || ser8(role) || data, L = n + 32)
+E(par_cc, alg_id, role, data, n):
+  PRK = HMAC-SHA512(key = par_cc, data = data)
+  OKM = HKDF-Expand-SHA512(PRK = PRK, info = "MSKD" || ser32(alg_id) || ser8(role), L = n + 32)
 I_L = first n bytes of E
 I_R = last 32 bytes of E
 ```
 
-// TODO: state why chaincode needs to stay 32 bytes!
+`key` is the parent chain code, or the master key string at the master step.
+`data` is the input key material, encoded as the [role](#roles-todo-find-a-better-name) specifies.
+`n` is the number of key bytes the step needs. set by each specific signature profile.
 
-// TODO: RFC 5869 asks for a PRK of at least HashLen (64 bytes for SHA-512) and `c` is 32 bytes. Either keep HKDF-Expand-SHA512 and state the exception, or switch to HKDF-Expand-SHA256, where a 32-byte PRK is in spec.
+The HMAC-SHA512 step is the one BIP32 computes at every step, with the chain code as the key and the parent key and index as the message. HKDF-Expand then stretches that 64-byte output to any length the profile asks for, under an info string that binds the output to the algorithm and the role.
+
+E never interprets its output. It performs no reduction modulo any group order.
+
+// TODO: state why chaincode needs to stay 32 bytes!
+// TODO: also do we need it anymore? Does it serve its original purpose.
 
 #### Roles (TODO: find a better name)
 
-Different signing algorithms may have different key encodings. A role defines how to encode the parent key material with the child key index into the `data` field the [expansion function](#the-expansion-function-e).
+A role names the step and defines how the step encodes its input into `data`.
 
 `ser_sk` and `ser_pk` are signing algorithm specific secret and public key encodings.
 `i` is the child index.
+`S` is the seed, as in BIP32.
 
 | `role` | Name | Used for | `data` |
 | --- | --- | --- | --- |
-| `0x00` | convert step | the `alg'` step | `ser256(sk_acct) \|\| ser32(i)` |
-| `0x01` | hardened | hardened steps past `alg'` | `ser_sk(sk_par) \|\| ser32(i)` |
-| `0x02` | unhardened | unhardened steps past `alg'` | `ser_pk(pk_par) \|\| ser32(i)` |
+| `0x00` | master | the master key | `S` |
+| `0x01` | hardened | hardened child steps | `ser_sk(sk_par) \|\| ser32(i)` |
+| `0x02` | unhardened | unhardened child steps | `ser_pk(pk_par) \|\| ser32(i)` |
+<!-- | `0x03` | fingerprint | node fingerprints | empty | -->
 
-### Derivation at alg'
+### Master Key Generation
 
-Every node before `alg'` is an ordinary BIP32 node, but new signing algorithms may need a key in its own format.
-
-It replaces the BIP32 child derivation at the `alg'` level with E, and it outputs the algorithm's root extended key in place of a secp256k1 child.
-Every later step for that signing algorithm derives from this root.
-
-Let `(k_acct, c_acct)` be the secp256k1 secret key and chain code of the account node, and `i = 2^31 + alg_id`.
+Every algorithm derives its master directly from the seed, with a distinct HMAC key.
 
 ```
-(I_L, I_R) = E(c_acct, alg_id, role=0x00, ser256(k_acct) || ser32(i), L_sk)
-sk         = ToKey(I_L)
-c          = I_R
+key_m      = "MSKD seed" || ser32(alg_id)
+(I_L, I_R) = E(key_m, alg_id, role=0x00, S, n_key)
+sk_m       = ToKey(I_L)
+c_m        = I_R
 ```
 
-The result `(sk, c)` is an algorithm specfic root extended secret key. `ToKey` is defined by the profile and must convert the expanded key material into the algorithm's secret key format.
+`(sk_m, c_m)` is the algorithm's master extended secret key. `ToKey` is defined by the profile.
 
-// TODO: define what happens if `ToKey` reports the output as invalid.
+// TODO: define what happens if `ToKey` reports the output as invalid at the master.
 
-// TODO: should ToKey always just take 32 bytes and expansion is defined by the profile?
+### Child Key Derivation
 
-### Derivation Past alg'
+Let `(sk_par, cc_par)` be a parent node.
 
-This section describes how to combine child key material with the output of E to derive a new key, specific to the signing algorithm.
-We define two, non mutually exclusive function for combine.
-
-- `CombineHardened` must specify how to take a parent secret key and derive new secret key material.
-- if a profile supports unhardened derivation, it must specify:
-  - `CombinePublic` to take a parent public key and derive new public key material.
-  - `CombinedHardened` from above
-
-Let `(sk_par, c_par)` be a parent node past `alg'`, and `pk_par = PublicKey(sk_par)`.
-
-Hardened child, `i >= 2^31`, only if the profile supports hardened derivation.
+Hardened child, `i >= 2^31`.
 
 ```
-(I_L, I_R) = E(c_par, alg_id, role=0x01, ser_sk(sk_par) || ser32(i), L_sk)
-sk_i       = CombineHardened(sk_par, I_L)
+(I_L, I_R) = E(cc_par, alg_id, role=0x01, ser_sk(sk_par) || ser32(i), n_key)
+sk_i       = ToKey(I_L)
 c_i        = I_R
 ```
+
+The hardened child key is the profile's key built from fresh bytes. It does not depend on the parent key's algebra, so every profile supports hardened derivation.
 
 Unhardened child, `i < 2^31`, only if the profile supports unhardened derivation.
 
 ```
-(I_L, I_R) = E(c_par, alg_id, role=0x02, ser_pk(pk_par) || ser32(i), L_pk)
-sk_i       = CombinedHardened(sk_par, I_L)
+pk_par     = PublicKey(sk_par)
+(I_L, I_R) = E(cc_par, alg_id, role=0x02, ser_pk(pk_par) || ser32(i), n_tweak)
+sk_i       = CombineSecret(sk_par, I_L)
 pk_i       = CombinePublic(pk_par, I_L)
 c_i        = I_R
 ```
 
-`CombinePublic(PublicKey(sk_par), I_L)` MUST equal `PublicKey(CombinedHardened(sk_par, I_L))`. If a combine function reports an invalid result, the wallet MUST skip index `i` and continue with `i + 1`, as in BIP32.
+`CombinePublic(PublicKey(sk_par), I_L)` MUST equal `PublicKey(CombineSecret(sk_par, I_L))`.
+
+`ToKey`, `CombineSecret` and `CombinePublic` take as input pseudo random bytes from the HKDF-Expand step. Each SHOULD parse those bytes however it defines them and report an invalid result where its group has one. If any of them reports an invalid result, the wallet MUST skip index `i` and continue with `i + 1`, as in BIP32.
 
 // TODO: would it be better if we error out instead of skipping?
 
@@ -174,24 +157,66 @@ Each profile MUST specify the following.
 | Field | Meaning |
 | --- | --- |
 | `alg_id` | 31-bit identifier, unique in the registry |
-| `L_sk` | the serialized length of the secret key |
-| `L_pk` | the serialized length of the public key |
-| `ToKey` | pseudo random bytes to algo specific secret key |
+| `n_key` | bytes `ToKey` consumes |
+| `ToKey` | `n_key` pseudo random bytes to an algorithm secret key, or invalid |
+| `ser_sk` | secret key encoding |
 | `PublicKey` | secret key to public key |
-| Hardened support | `n_hardened` and `CombineHardened`, or "unsupported" |
-| Unhardened support | `n_unhardened`, `CombinedHardened` and `CombinePublic`, or "unsupported" |
-| `Fingerprint` | 4-byte identifier of a node, see [Fingerprints](#fingerprints) |
+| `ser_pk` | public key encoding |
+| Unhardened support | `n_tweak`, `CombineSecret` and `CombinePublic`, or "unsupported" |
+
+// TODO: should ntweak be defined seperately?
+// TODO: does it make sense to always defeine CombineSecret, even for hardened only profiles?
 
 ### Fingerprints
 
-Nodes before and at the account level use the BIP32 fingerprint, the first 4 bytes of `HASH160(ser_P(pk))` over secp256k1. The master fingerprint in PSBT key origins and descriptors is therefore unchanged.
+A node's fingerprint is
 
-Nodes past `alg'` use the profile's `Fingerprint`.
+```
+PRK               = HMAC-SHA512(key = c, data = "")
+Fingerprint(node) = HKDF-Expand-SHA512(PRK = PRK, info = "MSKD" || ser32(alg_id) || ser8(0x03), L = 4)
+```
 
-- If the profile supports unhardened derivation, `Fingerprint` MUST be the first 4 bytes of hash160 of the serialized public key.
-- Otherwise `Fingerprint` MUST be the first 4 bytes of `HASH160("MSKD-FP" || ser32(alg_id) || c)`, where `c` is the node's chain code. This avoids running an expensive key generation for intermediate hash-based nodes.
+where `c` is the node's chain code. The fingerprint needs no key generation, so a hash-based node gets one without running its expensive key generation. It depends on the chain code alone, so a watch-only wallet that holds an algorithm extended public key computes the same fingerprint as the signer.
 
-TODO decide whether the second rule is worth the asymmetry.
+The fingerprint of an algorithm's master is that algorithm's master fingerprint. It differs from the BIP32 master fingerprint and from every other algorithm's master fingerprint, so a key origin MUST name the algorithm next to the fingerprint. See [Descriptors and Wallet Policies](#descriptors-and-wallet-policies).
+
+### Derivation Path
+
+Paths keep the BIP44 shape inside each algorithm's tree.
+
+```
+m / X' / coin' / account' / ...
+```
+
+- `X'` is the purpose. // TODO assign a value. 360'?
+- `coin'` follows SLIP-44.
+- `account'` follows BIP44.
+- The levels past `account'` depend on the profile and on the wallet's use case. See [Recommended Layouts](#recommended-layouts).
+
+Every level up to and including `account'` MUST be hardened, even if the signing algorithm supports unhardened derivation. Keys derived past `account'` MAY be unhardened if the profile supports it.
+
+A path alone no longer identifies a key. The same path under two algorithms gives two unrelated keys. Wallets MUST carry the `alg_id` alongside every path they record.
+
+## Backwards Compatibility
+
+Seeds, BIP39 mnemonics, the BIP32 master key and the BIP32 master fingerprint are unchanged. Existing purposes and paths are unaffected, because no algorithm tree derives from the BIP32 master. Older wallets reject the new extended key types and cannot derive algorithm keys, by design.
+
+## Algorithm Registry
+
+| `alg_id` | Profile |
+| --- | --- |
+
+## Open Questions
+
+- Should key origins in descriptors and PSBTs carry the algorithm master fingerprint, or the BIP32 master fingerprint as the wallet's identity plus `alg_id`? Hardware wallets identify themselves by the BIP32 master fingerprint today.
+- Is the purpose level still needed now that the master HMAC key separates algorithms? It still separates output types inside one algorithm's tree.
+- Should the master step accept the BIP32 master secret key instead of the seed, for signers that store only the master xprv?
+
+Specifics:
+
+- Bech32m guarantees its error detection only up to 90 characters, and these keys run longer. Consider a longer checksum, as in codex32 long codes.
+
+===== Everything past this point is notes and will be removed =======
 
 ### WIP - Extended Key Serialization
 
@@ -201,8 +226,8 @@ Extended keys are encoded in Bech32m. The human-readable part (HRP) tells a pers
 
 | Type | HRP (mainnet / test) | Holds |
 | --- | --- | --- |
-| `0x01` signing algorithm secret | TODO, for example `xsk` / `tsk` | any node past `alg'` |
-| `0x02` signing algorithm public | TODO, for example `xpk` / `tpk` | any node past `alg'`, profiles with unhardened support only |
+| `0x01` signing algorithm secret | TODO, for example `xsk` / `tsk` | any node |
+| `0x02` signing algorithm public | TODO, for example `xpk` / `tpk` | any node, profiles with unhardened support only |
 
 Payload layout.
 
@@ -214,65 +239,35 @@ Payload layout.
 | 4 | parent fingerprint | as in [Fingerprints](#fingerprints) |
 | 4 | child number | as in BIP32 |
 | 32 | chain code | |
-| `L` | key data | |
-
-Keys derived at or before account' and its secp256k1 public key SHOULD be treated as secret and MUST NOT leave the signer (see [Security Considerations](#security-considerations)).
+| `L` | key data | `ser_sk` or `ser_pk` |
 
 Wallets MUST reject an algorithm key whose `alg_id` it does not know.
 Wallets MUST reject type `0x02` for a profile without unhardened support.
 
-## Backwards Compatibility
-
-Seeds, BIP39 mnemonics, master keys and master fingerprints are unchanged. Existing purposes and paths are unaffected. Older wallets reject the new extended key types and cannot derive past `alg'`, by design.
-
-## Algorithm Registry
-
-| `alg_id` | Profile |
-| --- | --- |
-
-## Open Questions
-
-- Can we delegate the key expansion to a specific algo or does it need to be defined as part of E
-  - its possible to leave more of bip32 untouched and just feed 32 bytes?
-  - Or is better to define the standard on how keys are meant to be expanded.
-
-- Should we have a non-mutually exclusive document that is just BIP32 without hardened derivation
-  - Does mod secp256k1_group_order bias the derived keys? 
-
-- Should the algorithm specific path be at the master node? `m/alg'`?
-  - Potentially more compatible and composable
-  - Watch only functionality is per account by a composite descriptor with the public components under each alg' separately
-
-Specifics:
-
-- Bech32m guarantees its error detection only up to 90 characters, and these keys run longer. Consider a longer checksum, as in codex32 long codes.
-
-===== Everything past this point is notes and will be removed
-
 ### Recommended Layouts
 
 These layouts are recommendations. A wallet records its layout in its descriptor or wallet policy.
-
+<!-- 
 #### Per-address keys
 
-Every algorithm gets fresh keys at every address. Keys that appear together in one address MUST use the same `change` and `index`.
+Keys that appear together in one address MUST use the same `account`, `change` and `index`, each in its own algorithm's tree.
 
 ```
-hardened-only profiles     m / X' / coin' / account' / alg' / change' / index'
-unhardened-capable         m / X' / coin' / account' / alg' / change  / index
-```
+hardened-only profiles     m / X' / coin' / account' / change' / index'
+unhardened-capable         m / X' / coin' / account' / change  / index
+``` -->
 
 #### Mixed derived and static keys
 
 E.g A static hash-based key used in a fallback emergency key scenario plus per-address elliptic curve keys.
-Assuming that the static hash-based cryptographic key is generally never used becauase its cost prohibitive, and signer will continue to use unhardened derivation for the main use case, then this layout is recommended.
+Assuming that the static hash-based cryptographic key is generally never used because its cost prohibitive, and signer will continue to use unhardened derivation for the main use case, then this layout is recommended.
 
 ```
-static: m / X' / coin' / account' / alg'
-unhardened-capable         m / X' / coin' / account' / alg' / change  / index
+static (hash-based tree)   m / X' / coin' / account'
+unhardened (EC tree)       m / X' / coin' / account' / change / index
 ```
 
-Note that this layout does have privacy implications. In the worst case where the emergency leaf is revealed in multiple seperate transactions, that would cluster outputs unambiguously. We can, however, add and drop a random value in the corresponding  tapscript to prevent this clustering until the emergency leaf is used. // todo: cite conduition blog
+Note that this layout does have privacy implications. In the worst case where the emergency leaf is revealed in multiple separate transactions, that would cluster outputs unambiguously. We can, however, add and drop a random value in the corresponding tapscript to prevent this clustering until the emergency leaf is used. // todo: cite conduition blog
 
 #### Several keys of one algorithm in one output
 
@@ -280,20 +275,19 @@ Give each key its own pair of `change` values, using BIP389 multipath, for examp
 
 ### Descriptors and Wallet Policies
 
-// Note: this section is mostly personal notes for my self to see how descriptors may work. And will be move later to a seperate document.
+// Note: this section is mostly personal notes for my self to see how descriptors may work. And will be move later to a separate document.
 
 This section sketches how output descriptors and wallet policies could express these keys.
 `mr()` stands for a P2MR descriptor that commits to a script tree with no internal key, and `pk()` stands for whatever the descriptor specification emits for a typed key.
 
-Each key expression MUST carry its algorithm, either through an algorithm wrapper such as `shrincs()`, `p521()`, `hybrid(shrincs(), p521())` or through the `alg_id` in an algorithm extended key.
-A wrapper around an account key MUST be followed by the matching `alg'` step, and a wallet MUST reject a mismatch.
+Each key expression may carry its algorithm, either through an algorithm wrapper such as `shrincs()`, `p521()`, `hybrid(shrincs(), p521())` or through the `alg_id` in an algorithm extended key. A wallet MUST reject a key whose `alg_id` does not match its wrapper. The key origin fingerprint is the algorithm master fingerprint, so the wrapper is what tells a wallet which tree a fingerprint belongs to.
 
 Per-address keys for both algorithms example.
 
 ```
 mr({
-  pk(shrincs([beefcafe/X'/0'/0']xak1.../0'/<0';1'>/*')),
-  pk(p521([beefcafe/X'/0'/0']xak1.../1'/<0;1>/*))
+  pk(shrincs([5ca1ab1e/X'/0'/0']xsk1.../<0';1'>/*')),
+  pk(p521([d00dfeed/X'/0'/0']xpk1.../<0;1>/*))
 })
 ```
 
@@ -301,20 +295,12 @@ Static SHRINCS key plus unhardened P-521. Every address could be derived from pu
 
 ```
 mr({
-  pk(shrincs([beefcafe/X'/0'/0'/0']<48-byte SHRINCS public key>)),
-  pk([beefcafe/X'/0'/0'/1']xpk1.../<0;1>/*)
+  pk(shrincs([5ca1ab1e/X'/0'/0']<48-byte SHRINCS public key>)),
+  pk(p521([d00dfeed/X'/0'/0']xpk1.../<0;1>/*))
 })
 ```
 
-The same as a BIP388 wallet policy.
-
-```
-template   mr({pk(@0),pk(@1/**)})
-@0         shrincs([beefcafe/X'/0'/0'/0']<48-byte SHRINCS public key>)
-@1         [beefcafe/X'/0'/0'/1']xpk1...
-```
-
-A hybrid leaf that requires both algorithms places both key expressions in the same leaf with the same `change` and `index`. How the leaf script combines them is out of scope.
+A hybrid leaf that requires both algorithms places both key expressions in the same leaf with the same `account`, `change` and `index`. How the leaf script combines them is out of scope.
 
 Open questions:
 
@@ -322,38 +308,25 @@ Open questions:
 
 ## Rationale
 
+### Why domain separate at the master node?
+
+Domain separating each algorithm at the master node keeps every algorithm's tree independent of every other algorithm's keys, including the BIP32 secp256k1 tree. A break of secp256k1 together with an exported BIP32 xpub reveals nothing about any algorithm tree, because no algorithm tree derives from a secp256k1 key.
+
+There is also no assurance that wallets currently have not exported a master level xpub -- although most hardware wallets blacklist specific paths. And a weakness in secp256k1 would potentialy comporimise future signature algorithms derived from the same seed.
+
 ### Why a role byte
 
-The same `(c, sk)` pair could otherwise feed the convert step, a hardened step and an unhardened step. The role byte keeps those outputs independent, so no step's output can serve as another step's key.
-
-### Why the algorithm is not encoded in the account key
-
-An account key has no single algorithm. It becomes specific to an algorithm only at `alg'`. Algorithm keys past `alg'` do have one algorithm, so their serialization carries `alg_id` and a wallet cannot feed, for example, a SHRINCS node into P-521 key generation.
+The same chain code and key could otherwise feed a hardened and unhardened step. The role byte keeps those outputs independent. i.e a step's output can serve as another step's key.
 
 ## Security Considerations
 
-### Public keys before alg'
+### extended public keys
 
-Hardened derivation before `alg'` relies on HMAC-SHA512, not on the hardness of secp256k1. The curve matters only if a public key before `alg'` leaves the signer. An attacker who breaks secp256k1 and holds the master xpub recovers the master secret and derives everything past it, including every post-quantum key.
-
-- Wallets MUST NOT export public keys or extended public keys for any node before `alg'` under purpose `X'`.
-- Account xpubs already exported under other purposes, such as `m/86'/0'/0'`, sit on hardened sibling branches and cannot reach `m/X'`.
-- A previously exported master xpub breaks this guarantee. TODO decide whether to define an optional root at the BIP39 seed for wallets that can prove their master xpub never left the device.
-- The master fingerprint is a hash and is safe to share.
-
-### Isolation between algorithms
-
-Algorithms branch at hardened `alg'` siblings and use distinct `alg_id` values in E. A leaked algorithm extended key, together with a break of that algorithm, exposes only keys at or below that node.
-
-### Unhardened elliptic curve keys
-
-As in BIP32, an algorithm extended public key together with any one of its unhardened child secret keys reveals the parent secret key. This holds classically. If the algorithm itself breaks, an exposed algorithm public key reveals every key derived beneath it.
+TODO:  extended public keys using bip32 as is should be considered as sensative as the private keys.
 
 ### Static stateful keys
 
 A static SHRINCS key shares one stateful signing budget across every address in the account. Every signer of that account MUST coordinate the counter. A wallet restored from seed does not know the counter and MUST sign through the stateless path, as the SHRINCS specification requires.
-
-// OR other path based
 
 ## Test Vectors
 
