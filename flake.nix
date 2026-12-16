@@ -14,6 +14,7 @@
       ];
 
       imports = [
+        ./nix/preprocessors.nix
         ./nix/site.nix
         ./nix/devshell.nix
       ];

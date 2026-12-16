@@ -6,6 +6,14 @@ src = "src"
 [build]
 create-missing = false
 
+[preprocessor.graphviz]
+command = "mdbook-graphviz"
+after = ["links"]
+
+[preprocessor.katex]
+command = "mdbook-katex"
+after = ["links"]
+
 [output.html]
 git-repository-url = "https://github.com/mit-dci/P2MR-Wallet-Proposals"
 site-url = "/P2MR-Wallet-Proposals/"
