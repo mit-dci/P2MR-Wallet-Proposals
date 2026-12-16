@@ -1,0 +1,63 @@
+{ ... }:
+{
+  perSystem =
+    { pkgs, lib, ... }:
+    let
+      # Only what the book is built from, so that changes to the nix files,
+      # the tests or the spelling dictionaries do not rebuild it.
+      src = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions [
+          ../README.md
+          ../book.toml
+          ../docs
+          (lib.fileset.fileFilter (f: f.hasExt "py" && !lib.hasPrefix "test_" f.name) ../contrib)
+        ];
+      };
+
+      site = pkgs.stdenvNoCC.mkDerivation {
+        name = "p2mr-wallet-proposals";
+        inherit src;
+
+        nativeBuildInputs = with pkgs; [
+          mdbook
+          (python3.withPackages (ps: [ ps.pyyaml ]))
+        ];
+
+        buildPhase = ''
+          python3 contrib/book.py .
+          mdbook build -d $out
+        '';
+
+        dontInstall = true;
+      };
+    in
+    {
+      checks = {
+        inherit site;
+        book =
+          pkgs.runCommand "book-tests"
+            { nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.pytest ps.pyyaml ])) ]; }
+            ''
+              cd ${../contrib}
+              pytest -p no:cacheprovider
+              touch $out
+            '';
+        # lychee loads CA certificates to build its HTTP client even with --offline.
+        links = pkgs.runCommand "links" { nativeBuildInputs = [ pkgs.lychee pkgs.cacert ]; } ''
+          # The site is served from /P2MR-Wallet-Proposals/, so a link from the root leaves it.
+          mkdir root && ln -s ${site} root/P2MR-Wallet-Proposals
+          # The 404 page needs <base href="/P2MR-Wallet-Proposals/"> for browsers to find its assets.
+          # Lychee does not check this, so verify it separately.
+          grep -qF '<base href="/P2MR-Wallet-Proposals/">' root/P2MR-Wallet-Proposals/404.html
+          lychee --offline --include-fragments --no-progress --root-dir $PWD/root root/P2MR-Wallet-Proposals
+          touch $out
+        '';
+      };
+
+      packages = {
+        inherit site;
+        default = site;
+      };
+    };
+}

@@ -1,0 +1,11 @@
+[book]
+title = "P2MR Wallet Migration Guide"
+language = "en"
+src = "src"
+
+[build]
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/mit-dci/P2MR-Wallet-Proposals"
+site-url = "/P2MR-Wallet-Proposals/"
