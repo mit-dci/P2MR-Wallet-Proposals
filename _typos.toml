@@ -1,3 +1,5 @@
 [default.extend-words]
 # BIP32 serialization functions, ser32 and ser256.
 ser = "ser"
+# mdBook names a theme variable --sidebar-non-existant.
+existant = "existant"

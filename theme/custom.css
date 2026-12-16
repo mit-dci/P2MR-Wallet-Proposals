@@ -1,0 +1,51 @@
+/* Kon and Kinari, https://colorcombinations.org/palettes/kon-kinari/.
+   Change the palette here; the theme below only refers to these. */
+:root {
+    --kon: #142747;
+    --kinari: #F3EBDA;
+    --sumi: #2B2B2B;
+}
+
+.light, html:not(.js) {
+    --bg: var(--kinari);
+    --fg: var(--sumi);
+
+    --sidebar-bg: var(--kon);
+    --sidebar-fg: color-mix(in srgb, var(--kinari) 75%, var(--kon));
+    --sidebar-non-existant: color-mix(in srgb, var(--kinari) 45%, var(--kon));
+    --sidebar-active: var(--kinari);
+    --sidebar-spacer: color-mix(in srgb, var(--kinari) 20%, var(--kon));
+    --sidebar-header-border-color: var(--kinari);
+
+    --scrollbar: color-mix(in srgb, var(--sumi) 40%, var(--kinari));
+
+    --icons: color-mix(in srgb, var(--kon) 60%, var(--kinari));
+    --icons-hover: var(--kon);
+
+    --links: var(--kon);
+    --inline-code-color: var(--kon);
+
+    --theme-popup-bg: var(--kinari);
+    --theme-popup-border: var(--kon);
+    --theme-hover: color-mix(in srgb, var(--kon) 10%, var(--kinari));
+
+    --quote-bg: color-mix(in srgb, var(--kon) 6%, var(--kinari));
+    --quote-border: color-mix(in srgb, var(--kon) 25%, var(--kinari));
+
+    --table-border-color: color-mix(in srgb, var(--kon) 25%, var(--kinari));
+    --table-header-bg: color-mix(in srgb, var(--kon) 15%, var(--kinari));
+    --table-alternate-bg: color-mix(in srgb, var(--kon) 5%, var(--kinari));
+
+    --searchbar-border-color: var(--kon);
+    --searchbar-bg: var(--kinari);
+    --searchbar-fg: var(--sumi);
+    --searchresults-li-bg: color-mix(in srgb, var(--kon) 6%, var(--kinari));
+    --search-mark-bg: color-mix(in srgb, var(--kon) 25%, var(--kinari));
+
+    --footnote-highlight: var(--kon);
+}
+
+/* mdBook fills these with --sidebar-bg, which hides their --icons arrows. */
+.mobile-nav-chapters {
+    background-color: var(--theme-hover);
+}

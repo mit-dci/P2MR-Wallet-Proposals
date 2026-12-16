@@ -19,6 +19,8 @@ command = "mdbook-katex"
 after = ["links"]
 
 [output.html]
-additional-css = ["theme/diagrams.css"]
+additional-css = ["theme/diagrams.css", "theme/custom.css"]
+default-theme = "light"
+preferred-dark-theme = "light"
 git-repository-url = "https://github.com/mit-dci/P2MR-Wallet-Proposals"
 site-url = "/P2MR-Wallet-Proposals/"
