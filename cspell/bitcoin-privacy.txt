@@ -53,3 +53,4 @@ ntweak
 tapscript
 txids
 xprv
+bitcoindev
