@@ -1,4 +1,4 @@
-# Multi-Scheme Key Derivation Standard
+# Multi-Scheme Key Derivation
 
 ## Abstract
 
@@ -49,8 +49,6 @@ This document generalizes parts of BIP32 that are specific to secp256k1.
 Specifically, we remove the modular reduction step and any group arithmetic (functions CKDpriv and CKDpub in BIP32) and replace that with a generic combine step.
 Additionally, algorithms that require more than 64 bytes utilize HKDF-Expand to stretch the output to the required length.
 
-<!-- This docuemnt also specifies a new purpose level to seperate future use cases. -->
-
 ```mermaid
 flowchart TB
   S["BIP39 seed"]
@@ -63,6 +61,8 @@ flowchart TB
   MS --> S2
   MP --> P1
 ```
+
+<small> Example of a supported derivation scheme with two hypothetically supported signing algorithms. One using unhardened derivation and another hardenend. </small>
 
 ### The Expansion Function (E)
 
@@ -87,7 +87,7 @@ I_R = last 32 bytes of E
 E never interprets its output, it treats its output as opaque bytes.
 
 // TODO: state why chaincode needs to stay 32 bytes!
-// TODO: also do we need it anymore? Does it serve its original purpose.
+// TODO: also do we need it anymore?
 
 #### Roles (TODO: find a better name)
 
@@ -116,7 +116,7 @@ c_m        = I_R
 ```
 
 `(sk_m, c_m)` is the algorithm's master extended secret key.
-`ToKey` is generic method to convert psedo random bytes into secret key material. Defined by each algorithm's profile.
+`ToKey` is generic method to convert psedo random bytes into secret key material.
 
 // TODO: define what happens if `ToKey` reports the output as invalid at the master.
 
@@ -148,7 +148,7 @@ c_i        = I_R
 
 <!-- and report an invalid result where its group has one. If any of them reports an invalid result, the wallet MUST skip index `i` and continue with `i + 1`, as in BIP32. -->
 
-// TODO: would it be better if we error out instead of skipping?
+// TODO: would it be better if we error out instead of skipping? How does bip32 define this?
 
 ### Algorithm Profiles
 
@@ -158,7 +158,7 @@ Each profile MUST specify the following.
 
 | Field | Meaning |
 | --- | --- |
-| `alg_id` | 31-bit identifier, unique in the registry |
+| `alg_id` | 1 Byte identifier, unique per signing algorithm |
 | `n_key` | bytes `ToKey` consumes |
 | `ToKey` | `n_key` pseudo random bytes to an algorithm secret key, or invalid |
 | `ser_sk` | secret key encoding |
@@ -178,6 +178,8 @@ PRK               = HMAC-SHA512(key = c, data = "")
 Fingerprint(node) = HKDF-Expand-SHA512(PRK = PRK, info = "MSKD" || ser32(alg_id) || ser8(0x03), L = 4)
 ```
 
+// TODO: this could be simply a h160 of PRK? 
+
 where `c` is the node's chain code. The fingerprint needs no key generation, so a hash-based node gets one without running its expensive key generation. It depends on the chain code alone, so a watch-only wallet that holds an algorithm extended public key computes the same fingerprint as the signer.
 
 The fingerprint of an algorithm's master is that algorithm's master fingerprint. It differs from the BIP32 master fingerprint and from every other algorithm's master fingerprint. See [Descriptors and Wallet Policies](#descriptors-and-wallet-policies).
@@ -185,7 +187,7 @@ The fingerprint of an algorithm's master is that algorithm's master fingerprint.
 ### Derivation Path
 
 To distinguish between other derivations paths, specifically those that use secp256k1 we define a new BIP44 prupose path: X.
-This documents sets no restrictions for how keys are derived  
+This documents sets no restrictions for how keys are derived past the purpose step.
 
 ## Backwards Compatibility
 
@@ -197,9 +199,10 @@ TODO
 
 ## Open Questions
 
-- Should key origins in descriptors and PSBTs carry the algorithm master fingerprint, or the BIP32 master fingerprint as the wallet's identity plus `alg_id`? Hardware wallets identify themselves by the BIP32 master fingerprint today.
-- Is the purpose level still needed now that the master HMAC key separates algorithms? It still separates output types inside one algorithm's tree.
-- Should the master step accept the BIP32 master secret key instead of the seed, for signers that store only the master xprv?
+- Is the purpose level still needed now that the master HMAC key separates algorithms?
+- Remove the chaincode?
+- Tagged SHA512 instead of HMAC-SHA512?
+- Should we additionally tag HMAC-SHA512?
 
 Specifics:
 
@@ -209,29 +212,45 @@ Specifics:
 
 ### WIP - Extended Key Serialization
 
-// TODO: this section really increases the scope. Bech32m is a better fit if we want to keep a HRP. base58 is tougher to work with if the payload length is variable.
-
-Extended keys are encoded in Bech32m. The human-readable part (HRP) tells a person whether the key is secret. The payload carries everything a wallet needs. Implementations MUST read the type and `alg_id` from the payload and MUST NOT infer them from the human-readable part.
-
-| Type | HRP (mainnet / test) | Holds |
-| --- | --- | --- |
-| `0x01` signing algorithm secret | TODO, for example `xsk` / `tsk` | any node |
-| `0x02` signing algorithm public | TODO, for example `xpk` / `tpk` | any node, profiles with unhardened support only |
-
-Payload layout.
+This document defines a new extended key serialization and encoding.
+An extended key serializes to the following bytes, in order.
 
 | Bytes | Field | Notes |
 | --- | --- | --- |
-| 1 | type | from the table above |
-| 4 | `alg_id` | |
+| 1 | version | |
+| 1 | `alg_id` | Defined by the profile |
 | 1 | depth | as in BIP32 |
-| 4 | parent fingerprint | as in [Fingerprints](#fingerprints) |
-| 4 | child number | as in BIP32 |
+| 4 | parent fingerprint | as in [Fingerprints](#fingerprints), `0x00000000` for an algorithm master |
+| 4 | child number | `ser32(i)` for child index `i`, `0x00000000` for an algorithm master |
 | 32 | chain code | |
-| `L` | key data | `ser_sk` or `ser_pk` |
+| Variable | key data | Variable serialized key material |
 
-Wallets MUST reject an algorithm key whose `alg_id` it does not know.
-Wallets MUST reject type `0x02` for a profile without unhardened support.
+// TODO: can key data be of n_key length?
+
+The extended key is encoded with Bech32m ([BIP350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki)) under the 1023-character limit that [BIP352](https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki) defines.
+
+This document defines a version 0.  Future upgrades will require a new version.
+
+We define the following human readable prefixes. Seperating only by mainnet and testnet.
+
+// TODO: Regtest? Signet?
+
+| HRP | Network | Holds |
+| --- | --- | --- |
+| `xsk` | mainnet | extended secret key, any profile |
+| `xpk` | mainnet | extended public key, profiles with unhardened support only |
+| `txsk` | testnet | extended secret key, any profile |
+| `txpk` | testnet | extended public key, profiles with unhardened support only |
+
+#### Decoding rules
+
+A decoder MUST reject the key if any of the following holds.
+
+- The version is not `0x00`.
+- The `alg_id` is unknown.
+- The HRP is public and the profile has no unhardened support. Hardened-only profiles have no extended public key.
+- The key length is unexpected. Not `43 + n_key`.
+- The profile reports the key data as invalid.
 
 ### Recommended Layouts
 
@@ -311,17 +330,19 @@ The same chain code and key could otherwise feed a hardened and unhardened step.
 
 TODO
 
+### Why bech32m?
+
+TODO
+
 ## Security Considerations
 
 ### extended public keys
 
 TODO:  extended public keys using bip32 as is should be considered as sensative as the private keys.
 
-### Static stateful keys
-
-A static SHRINCS key shares one stateful signing budget across every address in the account. Every signer of that account MUST coordinate the counter. A wallet restored from seed does not know the counter and MUST sign through the stateless path, as the SHRINCS specification requires.
-
 ## Reference Implementation
+
+TODO
 
 ## Test Vectors
 
