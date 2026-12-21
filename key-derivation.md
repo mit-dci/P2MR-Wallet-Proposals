@@ -43,9 +43,13 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" are to be in
 
 As standard conversion functions, we assume:
 
+### Notation
+
 - ser32(i): serialize a 32-bit unsigned integer i as a 4-byte sequence, most significant byte first.
+- ser8(i): serialize an 8-bit unsigned integer i as a 1-byte sequence, most significant byte first.
 - Variables postfixed with *_par* are parent related key material.
-- "||" denotes concatenation.
+- || denotes byte array concatenation.
+- The function x[i:j], where x is a byte array and i, j ≥ 0, returns a (j - i)-byte array with a copy of the i-th byte (inclusive) to the j-th byte (exclusive) of x.
 
 ### Overview
 
@@ -55,21 +59,6 @@ This document does not assume specific cryptographic schemes. Instead, it genera
 Concretly, we remove the modular reduction step and any group arithmetic (functions [CKDpriv](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki#private-parent-key--private-child-key) and [CKDpub](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki#public-parent-key--public-child-key) in BIP32) and replace that with two generic combine steps.
 
 Additionally, algorithms that require more than 64 bytes utilize HKDF-Expand to stretch the output to the required length.
-
-```mermaid
-flowchart TB
-  S["BIP39 seed"]
-  MS["SHRINCS master<br/>HMAC key = MSKD seed || alg_id"]
-  MP["P-521 master<br/>HMAC key = MSKD seed || alg_id"]
-  S2["X' / coin' / account' / change' / index'<br/>hardened"]
-  P1["X' / coin' / account' / change / index<br/>unhardened"]
-  S --> MS
-  S --> MP
-  MS --> S2
-  MP --> P1
-```
-
-<small> Example of a supported derivation scheme with two hypothetically supported signing algorithms. One uses unhardened derivation and the other hardened. </small>
 
 ### The Expansion Function (E)
 
@@ -164,11 +153,6 @@ The first 32 bits of the identifier are called the key fingerprint.
 
 // TODO: open question: hashbased dsa's keygeneration may be expensive. In that case maybe fingerprint be made generic as well. What would SHRINCS use?
 
-### Derivation Path
-
-To distinguish between other derivation paths, specifically those that use secp256k1, we define a new BIP44 purpose path: X.
-This document sets no restrictions for how keys are derived past the purpose step.
-
 ### Extended Key Serialization
 
 This document defines a new extended key serialization and encoding.
@@ -218,8 +202,6 @@ TODO Add table
 
 ## Open Questions
 
-- Is the purpose level still needed now that the master HMAC key separates algorithms?
-  - One option is to define a new bip for p2mr output types and specifies its kdf as this BIP.
 - Remove the chaincode?
 - Tagged SHA512 instead of HMAC-SHA512?
 - Should key fingerprint be made general as well?
