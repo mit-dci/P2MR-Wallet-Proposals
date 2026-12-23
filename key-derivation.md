@@ -50,6 +50,8 @@ As standard conversion functions, we assume:
 - Variables postfixed with *_par* are parent related key material.
 - || denotes byte array concatenation.
 - The function x[i:j], where x is a byte array and i, j ≥ 0, returns a (j - i)-byte array with a copy of the i-th byte (inclusive) to the j-th byte (exclusive) of x.
+- The function *HMAC-SHA512(k, x)*, where *k* and *x* are byte arrays, returns the 64-byte HMAC ([RFC 2104](https://www.rfc-editor.org/rfc/rfc2104)) of *x* under key *k*, using SHA512.
+- The function *HKDF-Expand(prk, info, l)*, where *prk* is a 64-byte array, *info* is a byte array, and *l* is an integer with *0 < l ≤ 255⋅64*, returns the *l*-byte output of HKDF-Expand ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)) of *prk* and *info*, using SHA512.
 
 ### Overview
 
@@ -60,25 +62,28 @@ Concretly, we remove the modular reduction step and any group arithmetic (functi
 
 Additionally, algorithms that require more than 64 bytes utilize HKDF-Expand to stretch the output to the required length.
 
-### The Expansion Function (E)
+### The Expansion Function
 
-E is the HMAC-SHA512 invocation followed by HKDF-Expand as defined in ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)).
+Input:
 
-// TODO: tag the hmac as well? Even though Expand is tagged ?
+- The key *key*: a byte array
+- The info string *info*: a byte array
+- The input data *data*: a byte array.
+- The output length *n_key*: an integer with *0 < n_key ≤ 255⋅64 - 32*[^hkdf-expand-upper-bound]
 
-```
-E(key, info, data, n_key):
-  PRK = HMAC-SHA512(key, data = data)
-  OKM = HKDF-Expand-SHA512(PRK = PRK, info, L = n_key + 32)
-I_L = first n_key bytes of E
-I_R = last 32 bytes of E
-```
+The algorithm *E(key, info, data, n_key)* is defined as:
+
+- Let *prk = HMAC-SHA512(key, data)*.
+- Let *okm = HKDF-Expand(prk, info, n_key + 32)*.
+- Let *I_L = okm[0:n_key]*.
+- Let *I_R = okm[n_key:n_key + 32]*.
+- Return *(I_L, I_R)*.
 
 *key* is the parent chain code, or the master key tag at the [master step](#master-key-generation).
 *data* is the input key material encoded differently depending on the derivation step (master node, hardened, unhardened).
 *n_key* is the desired output length.
 
-E never interprets its output; it treats its output as opaque bytes.
+<!-- E never interprets its output; it treats its output as opaque bytes. -->
 
 // TODO: state why chaincode needs to stay 32 bytes!
 // TODO: also do we need it anymore?
@@ -206,70 +211,6 @@ TODO Add table
 - Tagged SHA512 instead of HMAC-SHA512?
 - Should key fingerprint be made general as well?
 
-===== Everything past this point is notes and will be removed =======
-
-### Recommended Layouts
-
-These layouts are recommendations. A wallet records its layout in its descriptor or wallet policy.
-<!-- 
-#### Per-address keys
-
-Keys that appear together in one address MUST use the same `account`, `change` and `index`, each in its own algorithm's tree.
-
-```
-hardened-only profiles     m / X' / coin' / account' / change' / index'
-unhardened-capable         m / X' / coin' / account' / change  / index
-``` -->
-
-#### Mixed derived and static keys
-
-E.g. a static hash-based key used in a fallback emergency key scenario plus per-address elliptic curve keys.
-Assuming that the static hash-based cryptographic key is generally never used because it's cost-prohibitive, and the signer will continue to use unhardened derivation for the main use case, then this layout is recommended.
-
-```
-static (hash-based tree)   m / X' / coin' / account'
-unhardened (EC tree)       m / X' / coin' / account' / change / index
-```
-
-Note that this layout does have privacy implications. In the worst case where the emergency leaf is revealed in multiple separate transactions, that would cluster outputs unambiguously. We can, however, add and drop a random value in the corresponding tapscript to prevent this clustering until the emergency leaf is used. // todo: cite conduition blog
-
-#### Several keys of one algorithm in one output
-
-Give each key its own pair of `change` values, using BIP389 multipath, for example `<0;1>` for the first key and `<2;3>` for the second. This follows BIP388.
-
-### Descriptors and Wallet Policies
-
-// Note: this section is mostly personal notes for myself to see how descriptors may work. And will be moved later to a separate document.
-
-This section sketches how output descriptors and wallet policies could express these keys.
-`mr()` stands for a P2MR descriptor that commits to a script tree with no internal key, and `pk()` stands for whatever the descriptor specification emits for a typed key.
-
-Each key expression may carry its algorithm, either through an algorithm wrapper such as `shrincs()`, `p521()`, `hybrid(shrincs(), p521())` or through the *alg_id* in an algorithm extended key. A wallet MUST reject a key whose *alg_id* does not match its wrapper. The key origin fingerprint is the algorithm master fingerprint, so the wrapper is what tells a wallet which tree a fingerprint belongs to.
-
-Per-address keys for both algorithms example.
-
-```
-mr({
-  pk(shrincs([5ca1ab1e/X'/0'/0']xsk1.../<0';1'>/*')),
-  pk(p521([d00dfeed/X'/0'/0']xpk1.../<0;1>/*))
-})
-```
-
-Static SHRINCS key plus unhardened P-521. Every address could be derived from public data.
-
-```
-mr({
-  pk(shrincs([5ca1ab1e/X'/0'/0']<48-byte SHRINCS public key>)),
-  pk(p521([d00dfeed/X'/0'/0']xpk1.../<0;1>/*))
-})
-```
-
-A hybrid leaf that requires both algorithms places both key expressions in the same leaf with the same `account`, `change` and `index`. How the leaf script combines them is out of scope.
-
-Open questions:
-
-- Whether raw public keys need a typed encoding of their own in BIP388 key information vectors.
-
 ## Rationale
 
 ### Why domain separate at the master node?
@@ -299,3 +240,9 @@ TODO
 ## Test Vectors
 
 TODO
+
+## Footnotes
+
+[^hkdf-expand-upper-bound]: **Why is *n_key* at most *255⋅64 - 32*?**  
+    HKDF-Expand outputs at most *255⋅HashLen* bytes, because its block counter is a single byte ([RFC 5869, Section 2.3](https://www.rfc-editor.org/rfc/rfc5869#section-2.3)); with SHA512 that is *255⋅64 = 16320* bytes.
+    *E* requests *n_key + 32* bytes, the extra 32 bytes being the chain code, so *n_key* can be at most *16288*.
