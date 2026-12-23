@@ -47,7 +47,6 @@ As standard conversion functions, we assume:
 
 - ser32(i): serialize a 32-bit unsigned integer i as a 4-byte sequence, most significant byte first.
 - ser8(i): serialize an 8-bit unsigned integer i as a 1-byte sequence, most significant byte first.
-// TODO: Does this need to be bigger (u32)? Give wiggle room for future unknown usecases.s
 - Variables postfixed with *_par* are parent related key material.
 - || denotes byte array concatenation.
 - A string in double quotes denotes its UTF-8 encoding as a byte array.
@@ -90,8 +89,6 @@ The algorithm *E(key, info, data, n_key)* is defined as:
 *data* is the input key material encoded differently depending on the derivation step (master node, hardened, unhardened).
 *n_key* is the desired output length.
 
-<!-- E never interprets its output; it treats its output as opaque bytes. -->
-
 // TODO: state why chaincode needs to stay 32 bytes!
 // TODO: also do we need it anymore?
 
@@ -102,13 +99,13 @@ Every algorithm derives its master from the seed, with a distinct HMAC key.
 Input:
 
 - The seed *S*: a byte array with *16 ≤ len(S) ≤ 64*, as in BIP32
-- The algorithm identifier *alg_id*: a 1-byte array, defined by the profile
+- The algorithm identifier *alg_id*: an integer with *0 ≤ alg_id < 2<sup>32</sup>*, defined by the profile
 
 The algorithm *MasterKeyGen(S, alg_id)* is defined as:
 
 - Let *n_key* be the *n_key* of the profile for *alg_id*.
-- Let *key_m = "MSKD seed" || alg_id*.
-- Let *info = "MSKD master derivation" || alg_id*.
+- Let *key_m = "MSKD seed" || ser32(alg_id)*.
+- Let *info = "MSKD master derivation" || ser32(alg_id)*.
 - Let *(I_L, I_R) = E(key_m, info, S, n_key)*.
 - Let *sk_m = I_L*.
 - Let *c_m = I_R*.
@@ -122,7 +119,7 @@ The algorithm *MasterKeyGen(S, alg_id)* is defined as:
 
 Input:
 
-- The algorithm identifier *alg_id*: a 1-byte array, defined by the profile
+- The algorithm identifier *alg_id*: an integer with *0 ≤ alg_id < 2<sup>32</sup>*, defined by the profile
 - The parent secret key *sk_par*: a secret key, defined by the profile
 - The parent chain code *cc_par*: a 32-byte array
 - The child index *i*: an integer with *0 ≤ i < 2<sup>32</sup>*
@@ -131,7 +128,7 @@ The algorithm *CKDpriv((sk_par, cc_par), i, alg_id)* is defined as:
 
 - Let *n_key* be the *n_key* of the profile for *alg_id*.
 - Fail if *i < 2<sup>31</sup>*.
-- Let *info = "MSKD ckdpriv" || alg_id*.
+- Let *info = "MSKD ckdpriv" || ser32(alg_id)*.
 - Let *(I_L, I_R) = E(cc_par, info, sk_par || ser32(i), n_key)*.
   // TODO: combinesecret should take as input the XOF and takes as much it needs
   // TODO: define seperate types for sk and pk
@@ -144,7 +141,7 @@ The algorithm *CKDpriv((sk_par, cc_par), i, alg_id)* is defined as:
 
 Input:
 
-- The algorithm identifier *alg_id*: a 1-byte array, defined by the profile
+- The algorithm identifier *alg_id*: an integer with *0 ≤ alg_id < 2<sup>32</sup>*, defined by the profile
 - The parent public key *pk_par*: a public key, defined by the profile
 - The parent chain code *cc_par*: a 32-byte array
 - The child index *i*: an integer with *0 ≤ i < 2<sup>32</sup>*
@@ -154,7 +151,7 @@ The algorithm *CKDpub((pk_par, cc_par), i, alg_id)* is defined as:
 - Fail if the profile for *alg_id* has no unhardened support.
 - Fail if *i ≥ 2<sup>31</sup>*.
 - Let *n_key* be the *n_key* of the profile for *alg_id*.
-- Let *info = "MSKD ckdpub" || alg_id*.
+- Let *info = "MSKD ckdpub" || ser32(alg_id)*.
 - Let *(I_L, I_R) = E(cc_par, info, pk_par || ser32(i), n_key)*.
 - Let *pk_i = CombinePublic(pk_par, I_L)*.
 - Let *cc_i = I_R*.
@@ -177,7 +174,7 @@ Each profile MUST specify the following.
 
 | Field | Meaning |
 | --- | --- |
-| *alg_id* | 1-byte identifier, unique per signing algorithm |
+| *alg_id* | 4-byte identifier, unique per signing algorithm |
 | *n_key* | Non-zero pseudo random bytes needed to generate a secret key |
 | *PublicKey* | define how to convert secret key to public key |
 | *CombineSecret* | Combine parent secret key material with output of E of *n_key* length to create child secret key |
@@ -185,9 +182,9 @@ Each profile MUST specify the following.
 | Unhardened support | define *CombinePublic*, or "unsupported" |
 | *KeyIdentifier* | define how to compute the 20-byte key identifier |
 
+// TODO: n_key is not neccecarily the same length as the sk or pk.
 // TODO: should an n_tweak be defined separately? If the combine tweak is a different size?
 // TODO: further specify what these fields mean and if there are any constraints.
-// TODO: mention any derivation node may use the keydata to represent a key specific to a signing algo. Should we specifically require algorithms to specify that?
 
 #### PublicKey
 
@@ -230,7 +227,7 @@ An extended key serializes to the following bytes, in order.
 | Bytes | Field | Notes |
 | --- | --- | --- |
 | 1 | version | |
-| 1 | *alg_id* | Defined by the profile |
+| 4 | *alg_id* | Defined by the profile |
 | 1 | depth | as in BIP32 |
 | 4 | parent fingerprint | as in [Key Identifiers](#key-identifiers), *0x00000000* for an algorithm master |
 | 4 | child number | *ser32(i)* for child index *i*, *0x00000000* for an algorithm master |
