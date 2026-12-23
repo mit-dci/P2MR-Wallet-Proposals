@@ -49,9 +49,15 @@ As standard conversion functions, we assume:
 - ser8(i): serialize an 8-bit unsigned integer i as a 1-byte sequence, most significant byte first.
 - Variables postfixed with *_par* are parent related key material.
 - || denotes byte array concatenation.
+- A string in double quotes denotes its UTF-8 encoding as a byte array.
 - The function x[i:j], where x is a byte array and i, j ≥ 0, returns a (j - i)-byte array with a copy of the i-th byte (inclusive) to the j-th byte (exclusive) of x.
+- The function *len(x)*, where *x* is a byte array, returns the length of *x* in bytes.
 - The function *HMAC-SHA512(k, x)*, where *k* and *x* are byte arrays, returns the 64-byte HMAC ([RFC 2104](https://www.rfc-editor.org/rfc/rfc2104)) of *x* under key *k*, using SHA512.
 - The function *HKDF-Expand(prk, info, l)*, where *prk* is a 64-byte array, *info* is a byte array, and *l* is an integer with *0 < l ≤ 255⋅64*, returns the *l*-byte output of HKDF-Expand ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)) of *prk* and *info*, using SHA512.
+- *n_key* is the number of pseudo random bytes a profile needs to generate a secret key, an integer with *0 < n_key ≤ 255⋅64 - 32*.[^hkdf-expand-upper-bound]
+- The function *E(key, info, data, n_key)*, where *key*, *info*, and *data* are byte arrays, returns the pair *(I_L, I_R)* of byte arrays of *n_key* and 32 length, as defined in [The Expansion Function](#the-expansion-function).
+- The function *CombineSecret(sk_par, I_L)*, where *sk_par* is a secret key and *I_L* is a byte array of *n_key* length, returns the child secret key, as defined by the profile.
+- The function *CombinePublic(pk_par, I_L)*, where *pk_par* is a public key and *I_L* is a byte array of *n_key* length, returns the child public key, as defined by the profile. Only profiles with unhardened support define it.
 
 ### Overview
 
@@ -92,41 +98,67 @@ The algorithm *E(key, info, data, n_key)* is defined as:
 
 Every algorithm derives its master from the seed, with a distinct HMAC key.
 
-```
-key_m      = "MSKD seed" || alg_id
-info       = "MSKD master derivation" || alg_id
-(I_L, I_R) = E(key_m, info, S, n_key)
-sk_m       = I_L
-c_m        = I_R
-```
+Input:
+
+- The seed *S*: a byte array with *16 ≤ len(S) ≤ 64*, as in BIP32
+- The algorithm identifier *alg_id*: a 1-byte array, defined by the profile
+
+The algorithm *MasterKeyGen(S, alg_id)* is defined as:
+
+- Let *n_key* be the *n_key* of the profile for *alg_id*.
+- Let *key_m = "MSKD seed" || alg_id*.
+- Let *info = "MSKD master derivation" || alg_id*.
+- Let *(I_L, I_R) = E(key_m, info, S, n_key)*.
+- Let *sk_m = I_L*.
+- Let *c_m = I_R*.
+- Return *(sk_m, c_m)*.
 
 *(sk_m, c_m)* is the algorithm specific master extended secret key.
 
 ### Child Key Derivation
 
-Let *(sk_par, cc_par)* be a parent node.
+#### CKDpriv: Hardened Child Key Derivation
 
-#### Hardened child, *i >= 2<sup>31</sup>*
+Input:
 
-```
-info       = "MSKD hardened derivation" || alg_id
-(I_L, I_R) = E(cc_par, info, sk_par || ser32(i), n_key)
-sk_i       = CombineSecret(sk_par, I_L)
-cc_i       = I_R
-```
+- The algorithm identifier *alg_id*: a 1-byte array, defined by the profile
+- The parent secret key *sk_par*: a secret key, defined by the profile
+- The parent chain code *cc_par*: a 32-byte array
+- The child index *i*: an integer with *0 ≤ i < 2<sup>32</sup>*
 
-#### Unhardened child, *i < 2<sup>31</sup>*, only if the profile supports unhardened derivation
+The algorithm *CKDpriv((sk_par, cc_par), i, alg_id)* is defined as:
 
-```
-info       = "MSKD unhardened derivation" || alg_id
-(I_L, I_R) = E(cc_par, info, pk_par || ser32(i), n_key)
-pk_i       = CombinePublic(pk_par, I_L)
-cc_i       = I_R
-```
+- Let *n_key* be the *n_key* of the profile for *alg_id*.
+- Fail if *i < 2<sup>31</sup>*.
+- Let *info = "MSKD ckdpriv" || alg_id*.
+- Let *(I_L, I_R) = E(cc_par, info, sk_par || ser32(i), n_key)*.
+- Let *sk_i = CombineSecret(sk_par, I_L)*.
+- Let *cc_i = I_R*.
+- Return *(sk_i, cc_i)*.
+
+#### CKDpub: Unhardened Child Key Derivation
+
+Input:
+
+- The algorithm identifier *alg_id*: a 1-byte array, defined by the profile
+- The parent public key *pk_par*: a public key, defined by the profile
+- The parent chain code *cc_par*: a 32-byte array
+- The child index *i*: an integer with *0 ≤ i < 2<sup>32</sup>*
+
+The algorithm *CKDpub((pk_par, cc_par), i, alg_id)* is defined as:
+
+- Fail if the profile for *alg_id* has no unhardened support.
+- Fail if *i ≥ 2<sup>31</sup>*.
+- Let *n_key* be the *n_key* of the profile for *alg_id*.
+- Let *info = "MSKD ckdpub" || alg_id*.
+- Let *(I_L, I_R) = E(cc_par, info, pk_par || ser32(i), n_key)*.
+- Let *pk_i = CombinePublic(pk_par, I_L)*.
+- Let *cc_i = I_R*.
+- Return *(pk_i, cc_i)*.
 
 *CombinePublic(PublicKey(sk_par), I_L)* MUST equal *PublicKey(CombineSecret(sk_par, I_L))*.
 
-*CombineSecret* and *CombinePublic* take as input pseudo random bytes from the HKDF-Expand step. Each SHOULD parse those bytes however it defines them.
+<!-- *CombineSecret* and *CombinePublic* take as input pseudo random bytes from the HKDF-Expand step. Each SHOULD parse those bytes however it defines them. -->
 
 <!-- and report an invalid result where its group has one. If any of them reports an invalid result, the wallet MUST skip index *i* and continue with *i + 1*, as in BIP32. -->
 
@@ -134,7 +166,8 @@ cc_i       = I_R
 
 ### Algorithm Profiles
 
-A profile defines key derivation for one parameter set of one algorithm. Two parameter sets of the same algorithm that produce different public keys from the same secret MUST use different *alg_id* values.
+A profile defines key derivation for one parameter set of one algorithm.
+Two parameter sets of the same algorithm that produce different public keys from the same secret MUST use different *alg_id* values.
 
 Each profile MUST specify the following.
 
@@ -143,7 +176,8 @@ Each profile MUST specify the following.
 | *alg_id* | 1-byte identifier, unique per signing algorithm |
 | *n_key* | Non-zero pseudo random bytes needed to generate a secret key |
 | *PublicKey* | define how to convert secret key to public key |
-| *CombineSecret* | Combine parent secret key material with output of PRF (E) of *n_key* length to create child secret key |
+| *CombineSecret* | Combine parent secret key material with output of E of *n_key* length to create child secret key |
+| *CombinePublic* | Combine parent public key material with output of E of *n_key* length to create child secret key |
 | Unhardened support | define *CombinePublic*, or "unsupported" |
 
 // TODO: should an n_tweak be defined separately? If the combine tweak is a different size?
