@@ -47,6 +47,7 @@ As standard conversion functions, we assume:
 
 - ser32(i): serialize a 32-bit unsigned integer i as a 4-byte sequence, most significant byte first.
 - ser8(i): serialize an 8-bit unsigned integer i as a 1-byte sequence, most significant byte first.
+// TODO: Does this need to be bigger (u32)? Give wiggle room for future unknown usecases.s
 - Variables postfixed with *_par* are parent related key material.
 - || denotes byte array concatenation.
 - A string in double quotes denotes its UTF-8 encoding as a byte array.
@@ -132,6 +133,9 @@ The algorithm *CKDpriv((sk_par, cc_par), i, alg_id)* is defined as:
 - Fail if *i < 2<sup>31</sup>*.
 - Let *info = "MSKD ckdpriv" || alg_id*.
 - Let *(I_L, I_R) = E(cc_par, info, sk_par || ser32(i), n_key)*.
+  // TODO: combinesecret should take as input the XOF and takes as much it needs
+  // TODO: define seperate types for sk and pk
+
 - Let *sk_i = CombineSecret(sk_par, I_L)*.
 - Let *cc_i = I_R*.
 - Return *(sk_i, cc_i)*.
@@ -179,6 +183,7 @@ Each profile MUST specify the following.
 | *CombineSecret* | Combine parent secret key material with output of E of *n_key* length to create child secret key |
 | *CombinePublic* | Combine parent public key material with output of E of *n_key* length to create child public key |
 | Unhardened support | define *CombinePublic*, or "unsupported" |
+| *KeyIdentifier* | define how to compute the 20-byte key identifier |
 
 // TODO: should an n_tweak be defined separately? If the combine tweak is a different size?
 // TODO: further specify what these fields mean and if there are any constraints.
@@ -215,11 +220,7 @@ The function MAY fail. // TODO: what to do on failure conditions
 
 ### Key identifiers
 
-Extended keys can be identified by the Hash160 (RIPEMD160 after SHA256) of the serialized public key.
-
-The first 32 bits of the identifier are called the key fingerprint.
-
-// TODO: open question: hashbased dsa's keygeneration may be expensive. In that case maybe fingerprint be made generic as well. What would SHRINCS use?
+The function *KeyIdentifier* is defined by the profile. It takes as input an extendable key and returns a 20-byte array[^generic-key-identifier]
 
 ### Extended Key Serialization
 
@@ -272,7 +273,6 @@ TODO Add table
 
 - Remove the chaincode?
 - Tagged SHA512 instead of HMAC-SHA512?
-- Should key fingerprint be made general as well?
 
 ## Rationale
 
@@ -309,3 +309,6 @@ TODO
 [^hkdf-expand-upper-bound]: **Why is *n_key* at most *255⋅64 - 32*?**  
     HKDF-Expand outputs at most *255⋅HashLen* bytes, because its block counter is a single byte ([RFC 5869, Section 2.3](https://www.rfc-editor.org/rfc/rfc5869#section-2.3)); with SHA512 that is *255⋅64 = 16320* bytes.
     *E* requests *n_key + 32* bytes, the extra 32 bytes being the chain code, so *n_key* can be at most *16288*.
+
+[^generic-key-identifier]: **Why not take the truncated hash of the public key**
+    Generating the public key from secret key material may be computationally expensive for some signing algorithsm (e.g hash based digital signature).
