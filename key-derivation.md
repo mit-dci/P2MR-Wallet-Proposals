@@ -46,16 +46,11 @@ As standard conversion functions, we assume:
 ### Notation
 
 - ser32(i): serialize a 32-bit unsigned integer i as a 4-byte sequence, most significant byte first.
-- ser8(i): serialize an 8-bit unsigned integer i as a 1-byte sequence, most significant byte first.
 - Variables postfixed with *_par* are parent related key material.
 - || denotes byte array concatenation.
 - A string in double quotes denotes its UTF-8 encoding as a byte array.
 - The function x[i:j], where x is a byte array and i, j ≥ 0, returns a (j - i)-byte array with a copy of the i-th byte (inclusive) to the j-th byte (exclusive) of x.
 - The function *len(x)*, where *x* is a byte array, returns the length of *x* in bytes.
-- The function *HMAC-SHA512(k, x)*, where *k* and *x* are byte arrays, returns the 64-byte HMAC ([RFC 2104](https://www.rfc-editor.org/rfc/rfc2104)) of *x* under key *k*, using SHA512.
-- The function *HKDF-Expand(prk, info, l)*, where *prk* is a 64-byte array, *info* is a byte array, and *l* is an integer with *0 < l ≤ 255⋅64*, returns the *l*-byte output of HKDF-Expand ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)) of *prk* and *info*, using SHA512.
-- *n_key* is the number of pseudo random bytes a profile needs to generate a secret key, an integer with *0 < n_key ≤ 255⋅64 - 32*.[^hkdf-expand-upper-bound]
-- The function *E(key, info, data, n_key)*, where *key*, *info*, and *data* are byte arrays, returns the pair *(I_L, I_R)* of byte arrays of *n_key* and 32 length, as defined in [The Expansion Function](#the-expansion-function).
 - The function *CombineSecret(sk_par, I_L)*, where *sk_par* is a secret key and *I_L* is a byte array of *n_key* length, returns the child secret key, as defined by the profile.
 - The function *CombinePublic(pk_par, I_L)*, where *pk_par* is a public key and *I_L* is a byte array of *n_key* length, returns the child public key, as defined by the profile. Only profiles with unhardened support define it.
 
@@ -66,35 +61,32 @@ Every signing algorithm derives its own master key from the same seed. Each mast
 This document does not assume specific cryptographic schemes. Instead, it generalizes parts of BIP32 that are specific to secp256k1.
 Concretly, we remove the modular reduction step and any group arithmetic (functions [CKDpriv](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki#private-parent-key--private-child-key) and [CKDpub](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki#public-parent-key--public-child-key) in BIP32) and replace that with two generic combine steps.
 
-Additionally, algorithms that require more than 64 bytes utilize HKDF-Expand to stretch the output to the required length.
+Additionally, algorithms that require more than 32 bytes utilize a [cXOF](#customizable-extendable-output-function) to stretch the output to the required length.
 
-### The Expansion Function
+### Customizable Extendable Output Function
+
+We utilize xSHA256 defined in BIP-??? as a customizable extendable-output function (cXOF).[^xsha256-not-hkdf]
+Each kind of derivations step defines its own tag, depending on the derivation step..
 
 Input:
 
-- The key *key*: a byte array
-- The info string *info*: a byte array
-- The input data *data*: a byte array.
-- The output length *n_key*: an integer with *0 < n_key ≤ 255⋅64 - 32*[^hkdf-expand-upper-bound]
+- The tag string *tag*: string
+- The input data *data*: a byte array. encoded differently depending on the derivation step (master, hardened, unhardened)
+- The output length *n_key*: an integer with *0 < n_key ≤ 2<sup>37</sup>- 32*[^xsha256-upper-bound]
 
-The algorithm *E(key, info, data, n_key)* is defined as:
+The algorithm *E(tag, data, n_key)* is defined as:
 
-- Let *prk = HMAC-SHA512(key, data)*.
-- Let *okm = HKDF-Expand(prk, info, n_key + 32)*.
+- Let *okm = xSHA256<sub>tag</sub>(data, n_key + 32)*
 - Let *I_L = okm[0:n_key]*.
 - Let *I_R = okm[n_key:n_key + 32]*.
 - Return *(I_L, I_R)*.
-
-*key* is the parent chain code, or the master key tag at the [master step](#master-key-generation).
-*data* is the input key material encoded differently depending on the derivation step (master node, hardened, unhardened).
-*n_key* is the desired output length.
 
 // TODO: state why chaincode needs to stay 32 bytes!
 // TODO: also do we need it anymore?
 
 ### Master Key Generation
 
-Every algorithm derives its master from the seed, with a distinct HMAC key.
+Every algorithm derives its master from the seed, with a distinct algorithm specific tag.
 
 Input:
 
@@ -104,14 +96,13 @@ Input:
 The algorithm *MasterKeyGen(S, alg_id)* is defined as:
 
 - Let *n_key* be the *n_key* of the profile for *alg_id*.
-- Let *key_m = "MSKD seed" || ser32(alg_id)*.
-- Let *info = "MSKD master derivation" || ser32(alg_id)*.
-- Let *(I_L, I_R) = E(key_m, info, S, n_key)*.
+- Let *tag = "MSKD master derivation" || ser32(alg_id)*.
+- Let *(I_L, I_R) = E(tag, S, n_key)*.
 - Let *sk_m = I_L*.
-- Let *c_m = I_R*.
-- Return *(sk_m, c_m)*.
+- Let *cc_m = I_R*.
+- Return *(sk_m, cc_m)*.
 
-*(sk_m, c_m)* is the algorithm specific master extended secret key.
+*(sk_m, cc_m)* is the algorithm specific master extended secret key.
 
 ### Child Key Derivation
 
@@ -128,8 +119,8 @@ The algorithm *CKDpriv((sk_par, cc_par), i, alg_id)* is defined as:
 
 - Let *n_key* be the *n_key* of the profile for *alg_id*.
 - Fail if *i < 2<sup>31</sup>*.
-- Let *info = "MSKD ckdpriv" || ser32(alg_id)*.
-- Let *(I_L, I_R) = E(cc_par, info, sk_par || ser32(i), n_key)*.
+- Let *tag = "MSKD ckdpriv" || ser32(alg_id)*.
+- Let *(I_L, I_R) = E(tag, cc_par || sk_par || ser32(i), n_key)*.
   // TODO: combinesecret should take as input the XOF and takes as much it needs
   // TODO: define seperate types for sk and pk
 
@@ -151,15 +142,13 @@ The algorithm *CKDpub((pk_par, cc_par), i, alg_id)* is defined as:
 - Fail if the profile for *alg_id* has no unhardened support.
 - Fail if *i ≥ 2<sup>31</sup>*.
 - Let *n_key* be the *n_key* of the profile for *alg_id*.
-- Let *info = "MSKD ckdpub" || ser32(alg_id)*.
-- Let *(I_L, I_R) = E(cc_par, info, pk_par || ser32(i), n_key)*.
+- Let *tag = "MSKD ckdpub" || ser32(alg_id)*.
+- Let *(I_L, I_R) = E(tag, cc_par || pk_par || ser32(i), n_key)*.
 - Let *pk_i = CombinePublic(pk_par, I_L)*.
 - Let *cc_i = I_R*.
 - Return *(pk_i, cc_i)*.
 
 *CombinePublic(PublicKey(sk_par), I_L)* MUST equal *PublicKey(CombineSecret(sk_par, I_L))*.
-
-<!-- *CombineSecret* and *CombinePublic* take as input pseudo random bytes from the HKDF-Expand step. Each SHOULD parse those bytes however it defines them. -->
 
 <!-- and report an invalid result where its group has one. If any of them reports an invalid result, the wallet MUST skip index *i* and continue with *i + 1*, as in BIP32. -->
 
@@ -279,10 +268,6 @@ Domain separating each algorithm at the master node keeps every algorithm's tree
 
 There is also no assurance that wallets currently have not exported a master level xpub -- although most hardware wallets blacklist specific paths. And a weakness in secp256k1 would potentially compromise future signature algorithms derived from the same seed.
 
-### Why HKDF Expand?
-
-TODO
-
 ### Why bech32m?
 
 TODO
@@ -303,9 +288,11 @@ TODO
 
 ## Footnotes
 
-[^hkdf-expand-upper-bound]: **Why is *n_key* at most *255⋅64 - 32*?**  
-    HKDF-Expand outputs at most *255⋅HashLen* bytes, because its block counter is a single byte ([RFC 5869, Section 2.3](https://www.rfc-editor.org/rfc/rfc5869#section-2.3)); with SHA512 that is *255⋅64 = 16320* bytes.
-    *E* requests *n_key + 32* bytes, the extra 32 bytes being the chain code, so *n_key* can be at most *16288*.
+[^xsha256-upper-bound]: The counter is 4 bytes, so you get 2 to the 32 blocks. And Each block is 32 bytes. Subtract 32 bytes for the chaincode.
+
+[^xsha256-not-hkdf]: **Why is xSHA256 used instead of HKDF?**  
+    HKDF ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)) is a standard way to derive keys from secret inputs, but it is slower.
+    It computes HMAC once to process the input (that is already uniformally random, so the extract step is redundant) and once more for every output block, and each HMAC takes at least two calls of the SHA-512 compression function.
 
 [^generic-key-identifier]: **Why not take the truncated hash of the public key**
     Generating the public key from secret key material may be computationally expensive for some signing algorithsm (e.g hash based digital signature).
