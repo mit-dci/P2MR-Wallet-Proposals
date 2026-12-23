@@ -177,12 +177,41 @@ Each profile MUST specify the following.
 | *n_key* | Non-zero pseudo random bytes needed to generate a secret key |
 | *PublicKey* | define how to convert secret key to public key |
 | *CombineSecret* | Combine parent secret key material with output of E of *n_key* length to create child secret key |
-| *CombinePublic* | Combine parent public key material with output of E of *n_key* length to create child secret key |
+| *CombinePublic* | Combine parent public key material with output of E of *n_key* length to create child public key |
 | Unhardened support | define *CombinePublic*, or "unsupported" |
 
 // TODO: should an n_tweak be defined separately? If the combine tweak is a different size?
 // TODO: further specify what these fields mean and if there are any constraints.
 // TODO: mention any derivation node may use the keydata to represent a key specific to a signing algo. Should we specifically require algorithms to specify that?
+
+#### PublicKey
+
+Input:
+
+- The secret key *sk*: a secret key, defined by the profile
+
+The algorithm *PublicKey(sk)* is defined by the profile. It returns the public key as a byte array.
+
+#### CombineSecret
+
+Input:
+
+- The parent secret key *sk_par*: a secret key, defined by the profile
+- The pseudo random bytes *I_L*: a byte array of *n_key* length, the first output of *E*
+
+The function *CombineSecret(sk_par, I_L)* is defined by the profile. It returns the child secret key.
+The function MAY fail. // TODO: what to do on failure conditions
+// TODO: should we define the length of the input and output key length? is it always the same as n_key. For p521 this will not be the case
+
+#### CombinePublic
+
+Input:
+
+- The parent public key *pk_par*: a public key, defined by the profile
+- The pseudo random bytes *I_L*: a byte array of *n_key* length, the first output of *E*
+
+The function *CombinePublic(pk_par, I_L)* is defined by the profile, only if the profile has unhardened support. It returns the child public key.
+The function MAY fail. // TODO: what to do on failure conditions
 
 ### Key identifiers
 
