@@ -68,21 +68,35 @@ Additionally, algorithms that require more than 32 bytes utilize a [cXOF](#custo
 We utilize xSHA256 defined in BIP-??? as a customizable extendable-output function (cXOF).[^xsha256-not-hkdf]
 Each kind of derivations step defines its own tag, depending on the derivation step..
 
+#### Instantiate XOF
+
 Input:
 
 - The tag string *tag*: string
 - The input data *data*: a byte array. encoded differently depending on the derivation step (master, hardened, unhardened)
-- The output length *n_key*: an integer with *0 < n_key ≤ 2<sup>37</sup>- 32*[^xsha256-upper-bound]
 
-The algorithm *E(tag, data, n_key)* is defined as:
+The algorithm *InstantiateXOF(tag, data)* is defined as:
 
-- Let *okm = xSHA256<sub>tag</sub>(data, n_key + 32)*
-- Let *I_L = okm[0:n_key]*.
-- Let *I_R = okm[n_key:n_key + 32]*.
-- Return *(I_L, I_R)*.
+- Let *ctr = 0*.
+- Return the xSHA256 instance *(tag, data, ctr)*.
 
-// TODO: state why chaincode needs to stay 32 bytes!
-// TODO: also do we need it anymore?
+#### Read
+
+Input:
+
+- The xSHA256 instance *xof*: an instance returned by *InstantiateXOF*
+- The output length *n*: a non-negative integer
+
+The algorithm *Read(xof, n)* is defined as:
+
+- Let *out* be the empty byte array.
+- While *len(out) < n*:
+  - Fail if *ctr ≥ 2<sup>32</sup>*.[^xsha256-upper-bound]
+  - Let *out = out || hash<sub>tag</sub>(ser32(len(data)) || data || ser32(ctr))*.
+  - Let *ctr = ctr + 1*.
+- Return *out[0:n]*.
+
+*Read* updates the state of *xof*, so each call returns the bytes that follow those of the previous call.
 
 ### Master Key Generation
 
@@ -97,9 +111,9 @@ The algorithm *MasterKeyGen(S, alg_id)* is defined as:
 
 - Let *n_key* be the *n_key* of the profile for *alg_id*.
 - Let *tag = "MSKD master derivation" || ser32(alg_id)*.
-- Let *(I_L, I_R) = E(tag, S, n_key)*.
-- Let *sk_m = I_L*.
-- Let *cc_m = I_R*.
+- Let *xof = InstantiateXOF(tag, S)*.
+- Let *sk_m = Read(xof, n_key)*.
+- Let *cc_m = Read(xof, 32)*.
 - Return *(sk_m, cc_m)*.
 
 *(sk_m, cc_m)* is the algorithm specific master extended secret key.
@@ -120,12 +134,13 @@ The algorithm *CKDpriv((sk_par, cc_par), i, alg_id)* is defined as:
 - Let *n_key* be the *n_key* of the profile for *alg_id*.
 - Fail if *i < 2<sup>31</sup>*.
 - Let *tag = "MSKD ckdpriv" || ser32(alg_id)*.
-- Let *(I_L, I_R) = E(tag, cc_par || sk_par || ser32(i), n_key)*.
+- Let *xof = InstantiateXOF(tag, cc_par || sk_par || ser32(i))*.
+- Let *I_L = Read(xof, n_key)*.
   // TODO: combinesecret should take as input the XOF and takes as much it needs
   // TODO: define seperate types for sk and pk
 
 - Let *sk_i = CombineSecret(sk_par, I_L)*.
-- Let *cc_i = I_R*.
+- Let *cc_i = Read(xof, 32)*.
 - Return *(sk_i, cc_i)*.
 
 #### CKDpub: Unhardened Child Key Derivation
@@ -143,9 +158,10 @@ The algorithm *CKDpub((pk_par, cc_par), i, alg_id)* is defined as:
 - Fail if *i ≥ 2<sup>31</sup>*.
 - Let *n_key* be the *n_key* of the profile for *alg_id*.
 - Let *tag = "MSKD ckdpub" || ser32(alg_id)*.
-- Let *(I_L, I_R) = E(tag, cc_par || pk_par || ser32(i), n_key)*.
+- Let *xof = InstantiateXOF(tag, cc_par || pk_par || ser32(i))*.
+- Let *I_L = Read(xof, n_key)*.
 - Let *pk_i = CombinePublic(pk_par, I_L)*.
-- Let *cc_i = I_R*.
+- Let *cc_i = Read(xof, 32)*.
 - Return *(pk_i, cc_i)*.
 
 *CombinePublic(PublicKey(sk_par), I_L)* MUST equal *PublicKey(CombineSecret(sk_par, I_L))*.
