@@ -74,9 +74,11 @@ Input:
 
 - The tag string *tag*: string
 - The input data *data*: a byte array. encoded differently depending on the derivation step (master, hardened, unhardened)
+- The optional salt *salt*: a 32-byte array
 
-The algorithm *InstantiateXOF(tag, data)* is defined as:
+The algorithm *InstantiateXOF(tag, data, salt)* is defined as:
 
+- If *salt* is given, let *data = salt || data*.
 - Let *ctr = 0*.
 - Return the xSHA256 instance *(tag, data, ctr)*.
 
@@ -113,56 +115,89 @@ The algorithm *MasterKeyGen(S, alg_id)* is defined as:
 - Let *tag = "MSKD master derivation" || ser32(alg_id)*.
 - Let *xof = InstantiateXOF(tag, S)*.
 - Let *sk_m = Read(xof, n_key)*.
-- Let *cc_m = Read(xof, 32)*.
-- Return *(sk_m, cc_m)*.
+- If the profile for *alg_id* has unhardened support, let *salt_m = Read(xof, 32)* and return *(sk_m, salt_m)*.
+- Return *sk_m*.
 
-*(sk_m, cc_m)* is the algorithm specific master extended secret key.
+*sk_m* is the algorithm specific master secret key.
 
 ### Child Key Derivation
 
-#### CKDpriv: Hardened Child Key Derivation
+#### CKDprivHardenedOnly: Hardened Only Child Key Derivation
+
+This function derives a child extended secret key from a parent extended secret key, for profiles without unhardened support.
+Keys of these profiles have no salt.
 
 Input:
 
 - The algorithm identifier *alg_id*: 32 bit integer
 - The parent secret key *sk_par*: a secret key, defined by the profile
-- The parent chain code *cc_par*: a 32-byte array
 - The child index *i*: 32 bit integer
 
-The algorithm *CKDpriv((sk_par, cc_par), i, alg_id)* is defined as:
+The algorithm *CKDprivHardenedOnly(sk_par, i, alg_id)* is defined as:
 
-- Let *n_key* be the *n_key* of the profile for *alg_id*.
+- Fail if the profile for *alg_id* has unhardened support.
 - Fail if *i < 2<sup>31</sup>*.
+- Let *n_key* be the *n_key* of the profile for *alg_id*.
 - Let *tag = "MSKD ckdpriv" || ser32(alg_id)*.
-- Let *xof = InstantiateXOF(tag, cc_par || sk_par || ser32(i))*.
-- Let *I_L = Read(xof, n_key)*.
+- Let *xof = InstantiateXOF(tag, sk_par || ser32(i))*.
+- Let *I = Read(xof, n_key)*.
+- Let *sk_i = CombineSecret(sk_par, I)*.
+- Return *sk_i*.
 
-- Let *sk_i = CombineSecret(sk_par, I_L)*.
-- Let *cc_i = Read(xof, 32)*.
-- Return *(sk_i, cc_i)*.
+#### CKDpriv: Private Child Key Derivation
+
+This function derives an extended child secret key from an extended parent secret key, for profiles with unhardened support.
+Every key of these profiles has a salt (which plays the role of the BIP-32 chaincode). // TODO: footer rationale
+Hardened children do not use the parent salt.
+
+Input:
+
+- The algorithm identifier *alg_id*: 32 bit integer
+- The parent secret key *sk_par*: a secret key, defined by the profile
+- The parent salt *salt_par*: a 32-byte array
+- The child index *i*: 32 bit integer
+
+The algorithm *CKDpriv((sk_par, salt_par), i, alg_id)* is defined as:
+
+- Fail if the profile for *alg_id* has no unhardened support.
+- Let *n_key* be the *n_key* of the profile for *alg_id*.
+- If *i ≥ 2<sup>31</sup>* (hardened child):
+  - Let *tag = "MSKD ckdpriv" || ser32(alg_id)*.
+  - Let *xof = InstantiateXOF(tag, sk_par || ser32(i))*.
+- Else (unhardened child):
+  - Let *tag = "MSKD ckdpub" || ser32(alg_id)*.
+  - Let *xof = InstantiateXOF(tag, PublicKey(sk_par) || ser32(i), salt_par)*.
+- Let *I = Read(xof, n_key)*.
+- Let *sk_i = CombineSecret(sk_par, I)*.
+- Let *salt_i = Read(xof, 32)*.
+- Return *(sk_i, salt_i)*.
 
 #### CKDpub: Unhardened Child Key Derivation
+
+Derive the next child extended public key from the parent extended public key and parent salt.
+This function MUST only be called when the algorithm profile allows for unhardened derivation.
+This function MUST be called with a 32-byte salt (which plays the role of the BIP-32 chaincode).
 
 Input:
 
 - The algorithm identifier *alg_id*: a 32 bit integer
 - The parent public key *pk_par*: a public key, defined by the profile
-- The parent chain code *cc_par*: a 32-byte array
+- The parent salt *salt_par*: a 32-byte array
 - The child index *i*: a 32 bit integer
 
-The algorithm *CKDpub((pk_par, cc_par), i, alg_id)* is defined as:
+The algorithm *CKDpub((pk_par, salt_par), i, alg_id)* is defined as:
 
 - Fail if the profile for *alg_id* has no unhardened support.
 - Fail if *i ≥ 2<sup>31</sup>*.
 - Let *n_key* be the *n_key* of the profile for *alg_id*.
 - Let *tag = "MSKD ckdpub" || ser32(alg_id)*.
-- Let *xof = InstantiateXOF(tag, cc_par || pk_par || ser32(i))*.
-- Let *I_L = Read(xof, n_key)*.
-- Let *pk_i = CombinePublic(pk_par, I_L)*.
-- Let *cc_i = Read(xof, 32)*.
-- Return *(pk_i, cc_i)*.
+- Let *xof = InstantiateXOF(tag, pk_par || ser32(i), salt_par)*.
+- Let *I = Read(xof, n_key)*.
+- Let *pk_i = CombinePublic(pk_par, I)*.
+- Let *salt_i = Read(xof, 32)*.
+- Return *(pk_i, salt_i)*.
 
-*CombinePublic(PublicKey(sk_par), I_L)* MUST equal *PublicKey(CombineSecret(sk_par, I_L))*.
+*CombinePublic(PublicKey(sk_par), I)* MUST equal *PublicKey(CombineSecret(sk_par, I))*.
 
 ### Algorithm Profiles
 
@@ -176,10 +211,10 @@ Each profile MUST specify the following.
 | *alg_id* | 4-byte identifier, unique per signing algorithm |
 | *n_key* | Non-zero pseudo random bytes needed to generate a secret key |
 | *PublicKey* | define how to convert secret key to public key |
-| *CombineSecret* | Combine parent secret key material with output of E of *n_key* length to create child secret key |
+| *CombineSecret* | Combine parent secret key material with *n_key* bytes read from the XOF to create child secret key |
 | *KeyIdentifier* | define how to compute the 20-byte key identifier |
 | Unhardened support | define *CombinePublic*, or "unsupported" |
-| *CombinePublic* | Combine parent public key material with output of E of *n_key* length to create child public key |
+| *CombinePublic* | Combine parent public key material with *n_key* bytes read from the XOF to create child public key |
 
 // TODO: n_key is not neccecarily the same length as the sk or pk.
 // TODO: should an n_tweak be defined separately? If the combine tweak is a different size?
@@ -198,7 +233,7 @@ The algorithm *PublicKey(sk)* is defined by the profile. It returns the public k
 Input:
 
 - The parent secret key *sk_par*: a secret key, defined by the profile
-- The pseudo random bytes *I_L*: a byte array of *n_key* length, the first output of *E*
+- The pseudo random bytes *I_L*: a byte array of *n_key* length, the first bytes read from the XOF
 
 The function *CombineSecret(sk_par, I_L)* is defined by the profile. It returns the child secret key.
 The function MAY fail. // TODO: what to do on failure conditions
@@ -209,7 +244,7 @@ The function MAY fail. // TODO: what to do on failure conditions
 Input:
 
 - The parent public key *pk_par*: a public key, defined by the profile
-- The pseudo random bytes *I_L*: a byte array of *n_key* length, the first output of *E*
+- The pseudo random bytes *I_L*: a byte array of *n_key* length, the first bytes read from the XOF
 
 The function *CombinePublic(pk_par, I_L)* is defined by the profile, only if the profile has unhardened support. It returns the child public key.
 The function MAY fail. // TODO: what to do on failure conditions
@@ -230,7 +265,7 @@ An extended key serializes to the following bytes, in order.
 | 1 | depth | as in BIP32 |
 | 4 | parent fingerprint | as in [Key Identifiers](#key-identifiers), *0x00000000* for an algorithm master |
 | 4 | child number | *ser32(i)* for child index *i*, *0x00000000* for an algorithm master |
-| 32 | chain code | |
+| 32 | salt | Only present when the profile has unhardened support, for both secret and public keys |
 | Variable | key data | Variable serialized key material |
 
 The extended key is encoded with Bech32m ([BIP350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki)) under the 1023-character limit that [BIP352](https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki) defines.
@@ -267,9 +302,6 @@ TODO Add table
 
 ## Open Questions
 
-- Remove the chaincode?
-- Tagged SHA512 instead of HMAC-SHA512?
-
 ## Rationale
 
 ### Why domain separate at the master node?
@@ -298,7 +330,7 @@ TODO
 
 ## Footnotes
 
-[^xsha256-upper-bound]: The counter is 4 bytes, so you get 2 to the 32 blocks. And Each block is 32 bytes. Subtract 32 bytes for the chaincode.
+[^xsha256-upper-bound]: The counter is 4 bytes, so you get 2 to the 32 blocks. And Each block is 32 bytes.
 
 [^xsha256-not-hkdf]: **Why is xSHA256 used instead of HKDF?**  
     HKDF ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)) is a standard way to derive keys from secret inputs, but it is slower.
