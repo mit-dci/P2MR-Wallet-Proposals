@@ -96,7 +96,7 @@ The algorithm *Read(xof, n)* is defined as:
   - Let *ctr = ctr + 1*.
 - Return *out[0:n]*.
 
-*Read* updates the state of *xof*, so each call returns the bytes that follow those of the previous call.
+*Read* updates the state of *xof*, so each call returns the bytes that follow those of the previous call.[^xof-rejection-sampling]
 
 ### Master Key Generation
 
@@ -136,8 +136,6 @@ The algorithm *CKDpriv((sk_par, cc_par), i, alg_id)* is defined as:
 - Let *tag = "MSKD ckdpriv" || ser32(alg_id)*.
 - Let *xof = InstantiateXOF(tag, cc_par || sk_par || ser32(i))*.
 - Let *I_L = Read(xof, n_key)*.
-  // TODO: combinesecret should take as input the XOF and takes as much it needs
-  // TODO: define seperate types for sk and pk
 
 - Let *sk_i = CombineSecret(sk_par, I_L)*.
 - Let *cc_i = Read(xof, 32)*.
@@ -166,10 +164,6 @@ The algorithm *CKDpub((pk_par, cc_par), i, alg_id)* is defined as:
 
 *CombinePublic(PublicKey(sk_par), I_L)* MUST equal *PublicKey(CombineSecret(sk_par, I_L))*.
 
-<!-- and report an invalid result where its group has one. If any of them reports an invalid result, the wallet MUST skip index *i* and continue with *i + 1*, as in BIP32. -->
-
-// TODO: would it be better if we error out instead of skipping? How does bip32 define this?
-
 ### Algorithm Profiles
 
 A profile defines key derivation for one parameter set of one algorithm.
@@ -183,9 +177,9 @@ Each profile MUST specify the following.
 | *n_key* | Non-zero pseudo random bytes needed to generate a secret key |
 | *PublicKey* | define how to convert secret key to public key |
 | *CombineSecret* | Combine parent secret key material with output of E of *n_key* length to create child secret key |
-| *CombinePublic* | Combine parent public key material with output of E of *n_key* length to create child public key |
-| Unhardened support | define *CombinePublic*, or "unsupported" |
 | *KeyIdentifier* | define how to compute the 20-byte key identifier |
+| Unhardened support | define *CombinePublic*, or "unsupported" |
+| *CombinePublic* | Combine parent public key material with output of E of *n_key* length to create child public key |
 
 // TODO: n_key is not neccecarily the same length as the sk or pk.
 // TODO: should an n_tweak be defined separately? If the combine tweak is a different size?
@@ -309,6 +303,10 @@ TODO
 [^xsha256-not-hkdf]: **Why is xSHA256 used instead of HKDF?**  
     HKDF ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)) is a standard way to derive keys from secret inputs, but it is slower.
     It computes HMAC once to process the input (that is already uniformally random, so the extract step is redundant) and once more for every output block, and each HMAC takes at least two calls of the SHA-512 compression function.
+
+[^xof-rejection-sampling]:
+    A profile whose secret key derivation may need rejection sampling, or any other method that needs more pseudo random bytes than *n_key*, can call *Read* again on the same XOF.
+    Each call incremenets the counter and its output is independent of the one before it.
 
 [^generic-key-identifier]: **Why not take the truncated hash of the public key**
     Generating the public key from secret key material may be computationally expensive for some signing algorithsm (e.g hash based digital signature).
