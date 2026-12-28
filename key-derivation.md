@@ -48,6 +48,7 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" are to be in
 - A string in double quotes denotes its UTF-8 encoding as a byte array.
 - The function *x[i:j]*, where *x* is a byte array and *i, j ≥ 0*, returns a *(j - i)*-byte array with a copy of the *i*-th byte (inclusive) to the *j*-th byte (exclusive) of *x*.
 - The function *len(x)*, where *x* is a byte array, returns the length of *x* in bytes.
+- Every function operates under one [algorithm profile](#algorithm-profiles). *alg_id*, *n_key*, *n_tweak*, *len_sk* and *len_pk* denote the fields of that profile.
 
 ### Overview
 
@@ -104,97 +105,141 @@ The algorithm *Read(cxof, n)* is defined as:
 *Read* updates the counter of *cxof*, so each call starts at the next counter block. Output from previous calls MUST NOT be returned by subsequent calls.
 Bytes of the last block beyond *n* are discarded and no later call returns them.[^xof-rejection-sampling]
 
-### Master Key Generation
+### Symmetric Key Derivation
+
+Symmetric key derivation computes a secret key deterministically from pseudo random bytes read from the cXOF.
+The secret key is the output of the cXOF parsed by *ToKey*.
+No combine step is applied to the parent key.
+
+#### DeriveSecretKey
+
+This function derives a secret key from secret input data.
+
+Input:
+
+- The tag string *tag*: a string
+- The input data *data*: a byte array
+
+The algorithm *DeriveSecretKey(tag, data)* is defined as:
+
+- Let *cxof = InstantiateCXOF(tag, data)*.
+- Let *sk = ToKey(Read(cxof, n_key))*; fail if that fails.
+- Return *sk*.
+
+#### Master Key Generation
 
 Every algorithm derives its master key from the seed, with a tag that *InstantiateCXOF* makes specific to the algorithm.[^master-domain-separation]
 
 Input:
 
 - The seed *S*: a byte array with *16 ≤ len(S) ≤ 64*, as in BIP32
-- The algorithm identifier *alg_id*: a 32 bit integer
 
-The algorithm *MasterKeyGen(S, alg_id)* is defined as:
+The algorithm *MasterKeyGen(S)* is defined as:
 
-- Let *n_key* be the *n_key* of the profile for *alg_id*.
-- Let *cxof = InstantiateCXOF("master-derivation", S)*.
-- Let *sk_m = ToKey(Read(cxof, n_key))*; fail if that fails.
-- If the profile for *alg_id* has unhardened support, let *salt_m = Read(cxof, 32)* and return *(sk_m, salt_m)*.
+- Let *sk_m = DeriveSecretKey("master-derivation", S)*; fail if that fails.
 - Return *sk_m*.
 
 *sk_m* is the algorithm specific master secret key.
 
-### Child Key Derivation
+#### CKDprivHardened: Hardened Child Key Derivation
 
-#### CKDprivHardenedOnly: Hardened Only Child Key Derivation
-
-This function derives a child extended secret key from a parent extended secret key, for profiles without unhardened support.
-Keys of these profiles have no salt.
+This function derives a hardened child secret key from a parent secret key, for every profile.
+It does not use a chain code.[^no-hardened-chain-code]
+It MUST NOT be applied to a secret key derived by *CKDpriv*.[^no-hardened-below-unhardened]
 
 Input:
 
-- The algorithm identifier *alg_id*: a 32 bit integer
 - The parent secret key *sk_par*: a *len_sk*-byte array
 - The child index *i*: a 32 bit integer
 
-The algorithm *CKDprivHardenedOnly(sk_par, i, alg_id)* is defined as:
+The algorithm *CKDprivHardened(sk_par, i)* is defined as:
 
-- Fail if the profile for *alg_id* has unhardened support.
 - Fail if *i < 2<sup>31</sup>*.
-- Let *n_tweak* be the *n_tweak* of the profile for *alg_id*.
-- Let *cxof = InstantiateCXOF("ckdpriv-hardened-only", sk_par || ser32(i))*.
-- Let *I = Read(cxof, n_tweak)*.
-- Let *sk_i = CombineSecret(sk_par, I)*.
+- Let *sk_i = DeriveSecretKey("ckdpriv-hardened", sk_par || ser32(i))*; fail if that fails.
 - Return *sk_i*.
 
-#### CKDpriv: Private Child Key Derivation
+### Unhardened Key Derivation
 
-This function derives an extended child secret key from an extended parent secret key, for profiles with unhardened support.
-Every key of these profiles has a salt (which plays the role of the BIP32 chain code).
-Hardened children do not use the parent salt.[^no-hardened-chain-code]
+Some signing algorithms that have a notion of key re-randomization (e.g. elliptic curve cryptography) may support unhardened derivation.
+Unhardened derivation lets anyone with the parent extended public key derive child public keys without the parent secret key.
+The signer derives the matching child secret keys by applying the same tweak to the parent secret key.
 
-Input:
+Unhardened derivation starts from a secret key derived by [symmetric key derivation](#symmetric-key-derivation) and computes its chain code with *Neuter*.
+*CKDpriv* and *CKDpub* then derive each child by combining the parent key with a [tweak](#tweak) that is computed from the parent public key, the child index and the parent chain code.
 
-- The algorithm identifier *alg_id*: a 32 bit integer
-- The parent secret key *sk_par*: a *len_sk*-byte array
-- The parent salt *salt_par*: a 32-byte array
-- The child index *i*: a 32 bit integer
+All functions in this section MUST fail if the profile has no unhardened support.
 
-The algorithm *CKDpriv((sk_par, salt_par), i, alg_id)* is defined as:
+#### Neuter
 
-- Fail if the profile for *alg_id* has no unhardened support.
-- Let *n_tweak* be the *n_tweak* of the profile for *alg_id*.
-- If *i ≥ 2<sup>31</sup>* (hardened child):
-  - Let *cxof = InstantiateCXOF("ckdpriv", sk_par || ser32(i))*.
-- Else (unhardened child):
-  - Let *cxof = InstantiateCXOF("ckdpub", PublicKey(sk_par) || ser32(i), salt_par)*.
-- Let *I = Read(cxof, n_tweak)*.
-- Let *sk_i = CombineSecret(sk_par, I)*.
-- Let *salt_i = Read(cxof, 32)*.
-- Return *(sk_i, salt_i)*.
-
-#### CKDpub: Unhardened Child Key Derivation
-
-Derive the next child extended public key from the parent extended public key and parent salt.
-This function MUST only be called when the algorithm profile allows for unhardened derivation.
-This function MUST be called with a 32-byte salt (which plays the role of the BIP32 chain code).
+This function computes the chain code that unhardened derivation starts from.
+The chain code is derived from the secret key, not the public key.[^chain-code-from-secret]
+It MUST only be applied to a secret key derived by [symmetric key derivation](#symmetric-key-derivation).
 
 Input:
 
-- The algorithm identifier *alg_id*: a 32 bit integer
+- The secret key *sk*: a *len_sk*-byte array
+
+The algorithm *Neuter(sk)* is defined as:
+
+- Let *cxof = InstantiateCXOF("neuter", sk)*.
+- Let *cc = Read(cxof, 32)*.
+- Return *cc*.
+
+The extended secret key is *(sk, cc)*, where *sk* is the secret key passed to *Neuter*.
+The extended public key is *(PublicKey(sk), cc)*.
+// TODO: should we domain separate with the current depth? child index?
+
+#### Tweak
+
+This function computes the tweak and the child chain code of an unhardened child from a parent public key and chain code.
+
+Input:
+
 - The parent public key *pk_par*: a *len_pk*-byte array
-- The parent salt *salt_par*: a 32-byte array
+- The parent chain code *cc_par*: a 32-byte array
 - The child index *i*: a 32 bit integer
 
-The algorithm *CKDpub((pk_par, salt_par), i, alg_id)* is defined as:
+The algorithm *Tweak(pk_par, cc_par, i)* is defined as:
 
-- Fail if the profile for *alg_id* has no unhardened support.
 - Fail if *i ≥ 2<sup>31</sup>*.
-- Let *n_tweak* be the *n_tweak* of the profile for *alg_id*.
-- Let *cxof = InstantiateCXOF("ckdpub", pk_par || ser32(i), salt_par)*.
+- Let *cxof = InstantiateCXOF("ckdpub", pk_par || ser32(i), cc_par)*.
 - Let *I = Read(cxof, n_tweak)*.
+- Let *cc_i = Read(cxof, 32)*.
+- Return *(I, cc_i)*.
+
+#### CKDpriv: Unhardened Private Child Key Derivation
+
+This function derives an unhardened child extended secret key from a parent extended secret key.
+
+Input:
+
+- The parent secret key *sk_par*: a *len_sk*-byte array
+- The parent chain code *cc_par*: a 32-byte array
+- The child index *i*: a 32 bit integer
+
+The algorithm *CKDpriv((sk_par, cc_par), i)* is defined as:
+
+- Let *(I, cc_i) = Tweak(PublicKey(sk_par), cc_par, i)*; fail if that fails.
+- Let *sk_i = CombineSecret(sk_par, I)*.
+- Return *(sk_i, cc_i)*.
+
+The extended public key of *(sk_i, cc_i)* is *(PublicKey(sk_i), cc_i)*.
+
+#### CKDpub: Unhardened Public Child Key Derivation
+
+This function derives an unhardened child extended public key from a parent extended public key.
+
+Input:
+
+- The parent public key *pk_par*: a *len_pk*-byte array
+- The parent chain code *cc_par*: a 32-byte array
+- The child index *i*: a 32 bit integer
+
+The algorithm *CKDpub((pk_par, cc_par), i)* is defined as:
+
+- Let *(I, cc_i) = Tweak(pk_par, cc_par, i)*; fail if that fails.
 - Let *pk_i = CombinePublic(pk_par, I)*.
-- Let *salt_i = Read(cxof, 32)*.
-- Return *(pk_i, salt_i)*.
+- Return *(pk_i, cc_i)*.
 
 *CombinePublic(PublicKey(sk_par), I)* MUST equal *PublicKey(CombineSecret(sk_par, I))*.
 
@@ -208,15 +253,19 @@ Each profile MUST specify the following.
 | Field | Meaning |
 | --- | --- |
 | *alg_id* | 4-byte identifier, unique per signing algorithm |
-| *n_key* | Number of bytes read from the cXOF for the master secret key, greater than 0 |
-| *n_tweak* | Number of bytes read from the cXOF for each child key, greater than 0 |
+| *n_key* | Number of bytes read from the cXOF for each secret key derived by [symmetric key derivation](#symmetric-key-derivation), greater than 0 |
 | *len_sk* | Length of the secret key encoding in bytes |
 | *len_pk* | Length of the public key encoding in bytes |
 | *ToKey* | define how to compute a *len_sk*-byte secret key from *n_key* bytes read from the cXOF |
 | *PublicKey* | define how to convert secret key to public key |
-| *CombineSecret* | Combine parent secret key material with *n_tweak* bytes read from the cXOF to create child secret key |
 | *KeyIdentifier* | define how to compute the 20-byte key identifier |
-| Unhardened support | define *CombinePublic*, or "unsupported" |
+
+A profile has unhardened support if it specifies the following:
+
+| Field | Meaning |
+| --- | --- |
+| *n_tweak* | Number of bytes read from the cXOF for each unhardened child key, greater than 0 |
+| *CombineSecret* | Combine parent secret key material with *n_tweak* bytes read from the cXOF to create child secret key |
 | *CombinePublic* | Combine parent public key material with *n_tweak* bytes read from the cXOF to create child public key |
 
 #### PublicKey
@@ -287,7 +336,7 @@ An extended key serializes to the following bytes, in order.
 | 1 | depth | as in BIP32 |
 | 4 | parent fingerprint | as in [KeyIdentifier](#keyidentifier), *0x00000000* for an algorithm master |
 | 4 | child number | *ser32(i)* for child index *i*, *0x00000000* for an algorithm master |
-| 32 | salt | Only present when the profile has unhardened support, for both secret and public keys |
+| 32 | chain code | Only present for keys derived by unhardened derivation, for both secret and public keys |
 | *len_sk* or *len_pk* | key data | The key material, either public or secret |
 
 The extended key is encoded with Bech32m ([BIP350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki)) under the 1023-character limit that [BIP352](https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki) defines.[^why-bech32m]
@@ -366,3 +415,11 @@ TODO
     The chain code removes the 1:1 correspondence between parent and child keys.
     For example, if a parent public key is shared, its child public keys are not determined by the parent public key alone.
     This matters for public keys, which are shared and revealed openly. Secret keys are only computed and used during signing and are not shared. Therefore a chain code adds no secrecy to hardened derivation.
+
+[^chain-code-from-secret]: **Why is the chain code derived from the secret key?**  
+    A public key is revealed when its output is spent.
+    A chain code computed from the public key would let anyone who sees it derive every unhardened child.
+
+[^no-hardened-below-unhardened]: **Why does hardened derivation not follow unhardened derivation?**  
+    An unhardened child secret key together with the parent extended public key reveals the parent secret key, so hardened children below it would not be isolated.
+    Keeping the two derivations separate also lets each function serve one kind of node.
